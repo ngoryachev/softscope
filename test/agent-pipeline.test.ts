@@ -667,6 +667,100 @@ describe('L2 prompt', () => {
   });
 });
 
+describe('parent text', () => {
+  it('hands the parent intro and the opened node\'s section to the level below, as plain titles', async () => {
+    agent.set('L4', 'root', {
+      ...l4Reply,
+      narrative: {
+        intro: 'The repository holds [[core]] and [[ui]]; [[ui]] renders with [[react]].',
+        sections: [
+          { slug: 'core', heading: 'The core package', body: '[[core]] validates input.\n\n[[ui]] imports it.' },
+          { slug: 'ui', heading: 'The UI package', body: 'Renders.' },
+        ],
+      },
+    });
+    await session.graph({ level: 'L4', scopeId: 'root' });
+    await session.graph({ level: 'L3', scopeId: CORE_ID });
+    const request = agent.calls.at(-1)!;
+
+    expect(request.parent?.text).toEqual({
+      intro: 'The repository holds @sample/core and @sample/ui; @sample/ui renders with react.',
+      section: { heading: 'The core package', body: '@sample/core validates input.\n\n@sample/ui imports it.' },
+    });
+    const { prompt } = buildPrompt(request);
+    expect(prompt).toContain('## Continue from the parent level');
+    expect(prompt).toContain('> The repository holds @sample/core and @sample/ui; @sample/ui renders with react.');
+    expect(prompt).toContain('### The core package (the section about the opened node)');
+    expect(prompt).toContain('> @sample/core validates input.');
+    expect(prompt).toMatch(/continues this one level deeper/);
+    expect(prompt).toMatch(/analyze only the scope of this request/);
+    expect(prompt).not.toContain('[[');
+    expect(prompt).not.toContain('The user opened the L4 node "@sample/core" (package):');
+    // The other section is not this node's, and stays out.
+    expect(prompt).not.toContain('The UI package');
+  });
+
+  it('carries the text all the way down: L2 continues L3, L1 continues L2', async () => {
+    await session.graph({ level: 'L4', scopeId: 'root' });
+    await session.graph({ level: 'L3', scopeId: CORE_ID });
+    await session.graph({ level: 'L2', scopeId: SCHEMA_ID });
+    const l2Request = agent.calls.at(-1)!;
+    // The default text of the helper: "This area consists of [[math]], [[schema]]."
+    expect(l2Request.parent?.text?.intro).toBe('This area consists of arithmetic, schema.');
+    expect(l2Request.parent?.text?.section).toEqual({ heading: 'schema', body: 'schema body. It talks to arithmetic.' });
+    expect(buildPrompt(l2Request).prompt).toContain('> schema body. It talks to arithmetic.');
+
+    await session.graph({ level: 'L1', scopeId: VALIDATION_ID });
+    const l1Request = agent.calls.at(-1)!;
+    expect(l1Request.scope.level).toBe('L1');
+    expect(l1Request.parent?.text?.section?.heading).toBe('validation');
+    const l1Prompt = buildPrompt(l1Request).prompt;
+    expect(l1Prompt).toContain('## Continue from the parent level');
+    expect(l1Prompt).toContain('> validation body. It talks to add and zod.');
+  });
+
+  it('falls back to the opened node\'s summary when the parent has no text', async () => {
+    agent.set('L4', 'root', { ...l4Reply, narrative: { intro: '', sections: [] } });
+    await session.graph({ level: 'L4', scopeId: 'root' });
+    await session.graph({ level: 'L3', scopeId: CORE_ID });
+    const { prompt } = buildPrompt(agent.calls.at(-1)!);
+    expect(prompt).toContain('The user opened the L4 node "@sample/core" (package) of "sample-app": core summary');
+    expect(prompt).not.toContain('Continue from the parent level');
+  });
+
+  it('asks every level for the text, and for unconfirmed relations to be called so', () => {
+    const index = session.index();
+    const { system } = buildPrompt({ repoPath: repo, index, scope: { level: 'L4', id: 'root', label: 'x', paths: ['.'] } });
+    expect(system).toContain('8. THE TEXT');
+    expect(system).toMatch(/call a relation you set confirmed=false unconfirmed/);
+    expect(system).toContain('[[slug]]');
+  });
+});
+
+describe('fake agent text', () => {
+  it('writes an intro and a section per non-boundary node at every level, continuing the parent', async () => {
+    const indexAgent = new FakeSchemaAgent({ fallback: indexDerivedReply });
+    const uiSession = new RepoSession(repo, { agent: indexAgent, cache: tempCache() });
+    indexAgent.set('L4', 'root', agentGraph([{ slug: 'app', paths: ['src'], hasDetail: true, evidence: [{ file: 'src/index.ts', startLine: 1, endLine: 1 }] }]));
+    indexAgent.set('L3', 'L4:root/app', agentGraph([{ slug: 'server', paths: ['src/server'], hasDetail: true, evidence: [{ file: 'src/server/http.ts', startLine: 1, endLine: 1 }] }]));
+    await uiSession.graph({ level: 'L4', scopeId: 'root' });
+    await uiSession.graph({ level: 'L3', scopeId: 'L4:root/app' });
+    const l2 = await uiSession.graph({ level: 'L2', scopeId: 'L3:L4:root/app/server' });
+    const l1 = await uiSession.graph({ level: 'L1', scopeId: l2.openable[0]!.id });
+
+    for (const level of [l2, l1]) {
+      const { narrative, nodes } = level.view;
+      expect(narrative.intro).toContain('This continues "');
+      expect(narrative.intro).toMatch(/\[\[L\d:[^\]]+\]\]/); // mentions survived as final ids
+      const sectioned = new Set(narrative.sections.map((s) => s.nodeId));
+      for (const n of nodes.filter((x) => !x.boundary)) expect(sectioned.has(n.id)).toBe(true);
+      expect(level.view.notes.some((n) => n.includes('mentions'))).toBe(false);
+    }
+    expect(l1.view.diagramKind).toBe('state-machine');
+    expect(l1.view.narrative.sections.some((s) => s.body.includes('unconfirmed'))).toBe(true);
+  });
+});
+
 describe('lazy L1', () => {
   const openValidation = async () => {
     await session.graph({ level: 'L4', scopeId: 'root' });

@@ -25,7 +25,8 @@ import {
   type Snapshot,
 } from '../shared/graph';
 import { generatableLevels, supportsLevel } from './agent/prompts';
-import type { ChangeAgent, SchemaAgent, SiblingRef } from './agent/types';
+import { plainNarrative } from '../shared/narrative';
+import type { ChangeAgent, ParentText, SchemaAgent, SiblingRef } from './agent/types';
 import type { CacheKey, FileCache } from './cache/file-cache';
 import { ChangeManager } from './change/manager';
 import { buildIndex, type RepoIndex } from './indexer/index';
@@ -45,6 +46,7 @@ interface ParentRef {
   scope: ScopeRef;
   node: GraphNode;
   siblings: SiblingRef[];
+  text: ParentText;
 }
 
 export class ScopeNotFoundError extends Error {
@@ -363,7 +365,12 @@ export class RepoSession {
 
   /**
    * The node the user opened to reach `scope`, with the other non-boundary nodes of the
-   * same view: the neighbouring subsystems an L2 boundary node may belong to.
+   * same view — the neighbouring subsystems an L2 boundary node may belong to — and the
+   * parent's text: its intro and the section about that node, which the level below
+   * continues. Mentions become node titles, so the agent reads prose rather than ids.
+   *
+   * The text is not part of the child's cache key: a child cached at this repository
+   * state keeps continuing the text its parent had when the child was generated.
    */
   private parentOf(scope: ScopeRef): ParentRef | undefined {
     for (const view of this.views.values()) {
@@ -372,7 +379,13 @@ export class RepoSession {
       const siblings: SiblingRef[] = view.nodes
         .filter((n) => n.id !== node.id && !n.boundary)
         .map((n) => ({ id: n.id, title: n.title, paths: [...n.paths] }));
-      return { scope: view.scope, node, siblings };
+      const titleOf = (id: string) => view.nodes.find((n) => n.id === id)?.title;
+      const section = view.narrative.sections.find((s) => s.nodeId === node.id);
+      const text: ParentText = {
+        intro: plainNarrative(view.narrative.intro, titleOf),
+        section: section ? { heading: section.heading, body: plainNarrative(section.body, titleOf) } : null,
+      };
+      return { scope: view.scope, node, siblings, text };
     }
     return undefined;
   }

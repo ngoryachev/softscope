@@ -7,6 +7,11 @@
  * property required) because that is what `claude-agent-sdk`'s `json_schema` output
  * format accepts; the zod schema below parses whatever comes back, including a reply
  * that arrived as plain JSON text instead of structured output.
+ *
+ * On top of the nodes and edges the agent writes the specification text of the level
+ * (`narrative`): an intro and one section per non-boundary node, in prose, naming nodes
+ * as `[[slug]]`. The text never decides whether a reply is accepted: a missing or
+ * malformed one parses as an empty text, and validation reports it in the view's notes.
  */
 import { z } from 'zod';
 
@@ -60,6 +65,24 @@ const behavior = z.object({
   reason: z.string(),
 });
 
+const narrativeSection = z.object({
+  slug: z.string(),
+  heading: z.string(),
+  body: z.string(),
+});
+
+/**
+ * The specification text of the level: an intro, then one section per non-boundary node
+ * in reading order. Prose; a node is named `[[slug]]`. Validation rewrites the mentions
+ * to final node ids.
+ */
+const narrative = z.object({
+  intro: z.string(),
+  sections: z.array(narrativeSection),
+});
+
+const emptyNarrative = (): AgentNarrative => ({ intro: '', sections: [] });
+
 export const agentGraphSchema = z.object({
   diagramKind: z.string(),
   notes: z.array(z.string()),
@@ -67,11 +90,15 @@ export const agentGraphSchema = z.object({
   edges: z.array(edge),
   // Added for L1; older cached replies default to "supported, nothing to explain".
   behavior: behavior.optional().default({ supported: true, reason: '' }),
+  // The text is never a reason to reject the reply: absent or malformed, it is empty, and
+  // validation says so in the notes.
+  narrative: narrative.optional().default(emptyNarrative).catch(emptyNarrative),
 });
 
 export type AgentEvidence = z.infer<typeof evidence>;
 export type AgentGraph = z.infer<typeof agentGraphSchema>;
 export type AgentBehavior = z.infer<typeof behavior>;
+export type AgentNarrative = z.infer<typeof narrative>;
 
 export function parseAgentGraph(value: unknown): AgentGraph {
   return agentGraphSchema.parse(value);
@@ -203,7 +230,7 @@ export const agentGraphJsonSchema: Record<string, unknown> = strictObject({
         type: 'string',
         description: 'The observed relation: imports, calls, reads, writes, emits, spawns, ...',
       },
-      label: { type: 'string', description: 'Short edge label for the diagram. May be empty.' },
+      label: { type: 'string', description: 'Short label of the relation (the event, the data passed). May be empty.' },
       evidence: {
         type: 'array',
         description: 'Ranges of code where the relation is visible. May be empty for an unconfirmed relation.',
@@ -232,10 +259,40 @@ export const agentGraphJsonSchema: Record<string, unknown> = strictObject({
         type: 'string',
         description:
           'L1 sequence only: the branch or loop this message belongs to, e.g. "loop: for each item" or ' +
-          '"alt: valid". Consecutive messages with the same group are drawn as one band. "" when none.',
+          '"alt: valid". Consecutive messages with the same group form one block. "" when none.',
       },
     }),
   },
+  // Last on purpose: the text is written over the nodes and edges above, with their slugs.
+  narrative: strictObject(
+    {
+      intro: {
+        type: 'string',
+        description:
+          'The opening of the specification text of this level: what this area is and how its parts work ' +
+          'together, in a few paragraphs of prose (blank line between paragraphs). Name a node of this reply ' +
+          'as [[slug]]. Continue the parent text when one was given; do not repeat it.',
+      },
+      sections: {
+        type: 'array',
+        description:
+          'One section per non-boundary node of this reply, in reading order. Boundary nodes get no section; ' +
+          'they are only mentioned. Empty when nodes is empty.',
+        items: strictObject({
+          slug: { type: 'string', description: 'Slug of the non-boundary node this section describes.' },
+          heading: { type: 'string', description: 'Section heading, usually the node title.' },
+          body: {
+            type: 'string',
+            description:
+              'What the node does and how it relates to the others, in prose (blank line between ' +
+              'paragraphs). Name nodes of this reply as [[slug]] — only slugs that exist in this reply. ' +
+              'Describe relations in words; call an unconfirmed relation unconfirmed. No claim beyond the evidence.',
+          },
+        }),
+      },
+    },
+    'The specification text of this level, written over the nodes and edges. Never a reason to leave nodes out.',
+  ),
 });
 
 export const emptyAgentGraph = (): AgentGraph => ({
@@ -244,4 +301,5 @@ export const emptyAgentGraph = (): AgentGraph => ({
   nodes: [],
   edges: [],
   behavior: { supported: true, reason: '' },
+  narrative: emptyNarrative(),
 });

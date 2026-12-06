@@ -1,5 +1,8 @@
 /**
- * The graph model SoftZoom shows, shared verbatim by server, UI and tests.
+ * The model behind the specification SoftZoom shows, shared verbatim by server, UI and
+ * tests. Every level is read as a linked text (`GraphView.narrative`) written over the
+ * nodes and edges below; selection, the AI context, Change and the cache all work on
+ * the nodes and edges, and the text links into them.
  *
  * Shape notes that later cycle steps (Zoom / Select / Change) depend on:
  *  - every level is generated per scope, never for the whole repository (SPEC §4.4);
@@ -10,7 +13,9 @@
  *    stays in the graph as `unverified` rather than disappearing (SPEC §5.4);
  *  - L1 (behaviour) is an ordinary `GraphView` whose `diagramKind` is one of
  *    `BEHAVIOR_KINDS`, with `role` on the nodes and `order`/`style`/`group` on the edges
- *    carrying what a state machine, a sequence or a flow needs beyond a plain graph.
+ *    carrying what a state machine, a sequence or a flow needs beyond a plain graph;
+ *  - the text mentions a node as `[[<node id>]]`; validation guarantees that every
+ *    mention left in it names a node of the same view (anything else became plain text).
  */
 
 /** Semantic zoom levels of SPEC §5.1, from applications down to behaviour. */
@@ -58,7 +63,7 @@ export const NODE_ROLES_BY_KIND: Record<Exclude<BehaviorKind, 'unsupported'>, re
   flow: ['start', 'end', 'step', 'decision'],
 };
 
-/** How a sequence message is drawn: solid with a filled head, open head, dashed return. */
+/** What kind of message a sequence step is: a call that waits, a fire-and-forget message, a return. */
 export type MessageStyle = 'sync' | 'async' | 'return';
 
 export const MESSAGE_STYLES: readonly MessageStyle[] = ['sync', 'async', 'return'] as const;
@@ -127,14 +132,14 @@ export interface GraphEdge {
   evidence: Evidence[];
   /**
    * `unverified` means the relation is plausible but not backed by evidence that
-   * survived validation. It is still drawn, visually distinct (SPEC §5.4).
+   * survived validation. It is still shown, marked as unverified (SPEC §5.4).
    */
   status: EdgeStatus;
   /** Why the edge is unverified. Empty for confirmed edges. */
   reason: string;
   /** L1 sequence only: 1-based position of the message; validation makes it unique and gap-free. */
   order?: number;
-  /** L1 sequence only: how the message is drawn. */
+  /** L1 sequence only: what kind of message it is. */
   style?: MessageStyle;
   /** L1 sequence only: the branch or loop the message belongs to (`loop: for each item`). */
   group?: string;
@@ -164,6 +169,25 @@ export interface ScopeRef {
 
 export const ROOT_SCOPE_ID = 'root';
 
+/** One section of a view's text, normally about one non-boundary node. */
+export interface NarrativeSection {
+  /**
+   * The node the section describes, or null when the agent wrote it for a node that did
+   * not survive validation (or for one that already has a section): the text is kept,
+   * without an anchor, and the notes say why.
+   */
+  nodeId: string | null;
+  heading: string;
+  /** Prose, paragraphs separated by blank lines; mentions are `[[<node id>]]`. */
+  body: string;
+}
+
+/** The specification text of a view (SPEC §5): an intro, then sections in reading order. */
+export interface ViewNarrative {
+  intro: string;
+  sections: NarrativeSection[];
+}
+
 export interface GraphView {
   scope: ScopeRef;
   /** The representation the agent picked for this area (SPEC §5.3). */
@@ -179,6 +203,12 @@ export interface GraphView {
    * derived reliably, and then `diagramKind` is `unsupported` with no nodes (R1/R5).
    */
   behavior: BehaviorInfo;
+  /**
+   * The specification text of this level, written by the agent over `nodes` and `edges`
+   * and re-validated on every read. Empty (and explained in `notes`) when the agent gave
+   * none.
+   */
+  narrative: ViewNarrative;
 }
 
 export function rootScope(repoName: string): ScopeRef {

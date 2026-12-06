@@ -1,7 +1,10 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { FakeSchemaAgent } from '../src/server/agent/fake';
 import { CACHE_VERSION, FileCache, type CacheKey } from '../src/server/cache/file-cache';
-import { agentGraph, cleanupTemps, copyFixture, tempCache } from './helpers';
+import { RepoSession } from '../src/server/session';
+import { agentGraph, cleanupTemps, copyFixture, copyFixtureAsGitRepo, tempCache } from './helpers';
 
 afterAll(cleanupTemps);
 
@@ -212,5 +215,48 @@ describe('invalidation', () => {
 
     cache.deleteRepo('/tmp/repo-a');
     expect(cache.get(l3)).toBeNull();
+  });
+});
+
+describe('cache version', () => {
+  it('is 3: replies carry the specification text since then', () => {
+    expect(CACHE_VERSION).toBe(3);
+  });
+
+  it('never serves a v2 entry, which has no text: the session calls the agent again', async () => {
+    const repo = copyFixtureAsGitRepo();
+    const cache = tempCache();
+    const reply = agentGraph([{ slug: 'app', evidence: [{ file: 'src/index.ts', startLine: 1, endLine: 1 }] }]);
+    const agent = new FakeSchemaAgent({ replies: { 'L4:root': reply } });
+    const session = new RepoSession(repo, { agent, cache });
+    const first = await session.graph({ level: 'L4', scopeId: 'root' });
+    expect(first.view.narrative.intro).toContain('[[L4:root/app]]');
+    expect(agent.callsFor('L4', 'root')).toBe(1);
+
+    // Turn the entry into what v2 wrote: the v2 directory, version 2, a reply without text.
+    const key: CacheKey = {
+      repoPath: session.repoPath,
+      stateId: first.view.snapshot.stateId,
+      level: 'L4',
+      scopeId: 'root',
+      agent: 'fake',
+    };
+    const v3File = cache.path(key);
+    expect(v3File).toContain(`${join(cache.root, 'v3')}/`);
+    const envelope = JSON.parse(readFileSync(v3File, 'utf8')) as { version: number; value: { raw: Record<string, unknown> } };
+    delete envelope.value.raw.narrative;
+    const v2File = v3File.replace(`${join(cache.root, 'v3')}/`, `${join(cache.root, 'v2')}/`);
+    mkdirSync(dirname(v2File), { recursive: true });
+    writeFileSync(v2File, JSON.stringify({ ...envelope, version: 2 }), 'utf8');
+    rmSync(join(cache.root, 'v3'), { recursive: true, force: true });
+
+    const again = await new RepoSession(repo, { agent, cache }).graph({ level: 'L4', scopeId: 'root' });
+    expect(again.cached).toBe(false);
+    expect(agent.callsFor('L4', 'root')).toBe(2);
+    expect(again.view.narrative.intro).toContain('[[L4:root/app]]');
+
+    // A v2 envelope at the v3 path (the fresh entry overwritten) is not served either.
+    renameSync(v2File, cache.path(key));
+    expect(cache.get(key)).toBeNull();
   });
 });

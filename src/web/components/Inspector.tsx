@@ -1,5 +1,5 @@
 /**
- * Details of the focused item — the node or relation clicked last: what it is, which
+ * Details of the focused item — the mention, section or relation clicked last: what it is, which
  * subsystems it belongs to, and the code links that back it up. The selection basket
  * and the structured context built from it live in the ContextPanel next door.
  */
@@ -13,7 +13,7 @@ import {
   type GraphView,
   type NodeRole,
 } from '../../shared/graph';
-import type { SelectableRef } from './GraphCanvas';
+import type { SelectableRef } from '../selection';
 
 export interface InspectorProps {
   view: GraphView;
@@ -104,8 +104,8 @@ export function Inspector({
           <p className="sz-warn">No behaviour view could be built: {view.behavior.reason}</p>
         ) : (
           <p className="sz-muted">
-            Click a node or a relation to inspect it. Shift/Ctrl+click or drag a rectangle to select several for the
-            context.{view.scope.level === 'L1' ? '' : ' Double-click a node to open it one level deeper.'}
+            Click a mention, a section heading or a relation to inspect it. Tick its box, or Shift/Ctrl/Cmd+click it, to
+            add it to the context.{view.scope.level === 'L1' ? '' : ' A section with more detail opens the level below.'}
           </p>
         )}
         {view.notes.length > 0 ? (

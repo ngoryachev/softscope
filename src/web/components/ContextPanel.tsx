@@ -23,7 +23,7 @@ import {
   type Snapshot,
 } from '../../shared/graph';
 import { formatRange, renderContextMarkdown } from '../../shared/context-markdown';
-import type { Basket, SelectableRef } from './GraphCanvas';
+import type { Basket, SelectableRef } from '../selection';
 
 export interface ContextPanelProps {
   /** Every view loaded for the open repository, the current one included. */
@@ -204,8 +204,8 @@ export function ContextPanel({
 
       {count === 0 ? (
         <p className="sz-muted">
-          Nothing selected. Click a node or a relation; Shift/Ctrl+click adds, dragging a rectangle adds the nodes it
-          covers. Items picked on other levels stay here while you navigate.
+          Nothing selected. Tick the box of a section or a relation, or Shift/Ctrl/Cmd+click a mention in the text, to
+          add it. Items picked on other levels stay here while you navigate.
         </p>
       ) : null}
 

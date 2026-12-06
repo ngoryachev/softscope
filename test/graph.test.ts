@@ -24,7 +24,7 @@ import {
   type GraphView,
   type Snapshot,
 } from '../src/shared/graph';
-import { SUPPORTED } from './helpers';
+import { EMPTY_NARRATIVE, SUPPORTED } from './helpers';
 
 const snapshot: Snapshot = {
   branch: 'main',
@@ -86,6 +86,7 @@ const view: GraphView = {
   notes: [],
   snapshot,
   behavior: SUPPORTED,
+  narrative: EMPTY_NARRATIVE,
 };
 
 describe('levels and ids', () => {
@@ -245,6 +246,7 @@ describe('selection context (SPEC 8.4)', () => {
     notes: [],
     snapshot,
     behavior: SUPPORTED,
+    narrative: EMPTY_NARRATIVE,
   };
   const l3View: GraphView = {
     scope: l3Scope,
@@ -257,6 +259,7 @@ describe('selection context (SPEC 8.4)', () => {
     notes: [],
     snapshot,
     behavior: SUPPORTED,
+    narrative: EMPTY_NARRATIVE,
   };
 
   it('reads the owning view out of node and edge ids', () => {
@@ -433,10 +436,35 @@ describe('agent reply contract', () => {
       },
     ],
     behavior: { supported: true, reason: '' },
+    narrative: {
+      intro: 'The [[api]] serves HTTP.',
+      sections: [{ slug: 'api', heading: 'API', body: 'It imports itself — unconfirmed.' }],
+    },
   };
 
   it('parses a reply that matches the schema', () => {
     expect(parseAgentGraph(JSON.parse(JSON.stringify(sample)))).toEqual(sample);
+  });
+
+  it('never rejects a reply because of its text: a missing or malformed text parses as empty', () => {
+    const empty = { intro: '', sections: [] };
+    const without = JSON.parse(JSON.stringify(sample)) as Record<string, unknown>;
+    delete without.narrative;
+    expect(parseAgentGraph(without).narrative).toEqual(empty);
+    const malformed = { ...JSON.parse(JSON.stringify(sample)), narrative: { intro: 3, sections: 'nope' } };
+    expect(parseAgentGraph(malformed).narrative).toEqual(empty);
+    expect(parseAgentGraph(malformed).nodes).toHaveLength(1);
+  });
+
+  it('asks the agent for the text as a required, strict object', () => {
+    const schema = agentGraphJsonSchema as { required: string[]; properties: Record<string, Record<string, unknown>> };
+    expect(schema.required).toContain('narrative');
+    const narrative = schema.properties.narrative!;
+    expect(narrative.additionalProperties).toBe(false);
+    expect(narrative.required).toEqual(['intro', 'sections']);
+    const section = (narrative.properties as Record<string, { items: Record<string, unknown> }>).sections!.items;
+    expect(section.required).toEqual(['slug', 'heading', 'body']);
+    expect(section.additionalProperties).toBe(false);
   });
 
   it('rejects a reply with a missing required field', () => {
@@ -519,6 +547,7 @@ describe('selection context — edge cases', () => {
       notes: [],
       snapshot,
       behavior: SUPPORTED,
+      narrative: EMPTY_NARRATIVE,
     };
     const l3: GraphView = {
       scope: l3Scope,
@@ -528,6 +557,7 @@ describe('selection context — edge cases', () => {
       notes: [],
       snapshot: { ...snapshot, branch: 'feature' },
       behavior: SUPPORTED,
+      narrative: EMPTY_NARRATIVE,
     };
     const context = buildSelectionContext([l4, l3], { nodeIds: [appId, httpId], edgeIds: [] }, { live: snapshot });
     expect(context.snapshots.map((s) => [s.branch, s.scopes.map((sc) => sc.level)])).toEqual([

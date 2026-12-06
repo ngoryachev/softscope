@@ -230,6 +230,9 @@ describe('/api/graph', () => {
     expect(body.view.edges[0]).toMatchObject({ status: 'unverified', reason: 'path comes from a variable' });
     expect(body.issues.some((i) => i.kind === 'edge-unverified')).toBe(true);
     expect(body.openable).toEqual([{ level: 'L3', id: APP_ID, label: 'sample-app', paths: ['src'] }]);
+    // The level's text travels with the view, its mentions rewritten to final node ids.
+    expect(body.view.narrative.intro).toContain(`[[${APP_ID}]]`);
+    expect(body.view.narrative.sections.map((s) => s.nodeId)).toEqual([APP_ID]);
   });
 
   it('defaults to the root L4 scope and flags the second request as cached', async () => {

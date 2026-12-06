@@ -91,6 +91,10 @@ function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
  * L1 is decided from the scope paths alone (see `behaviorReply`): a file named like a
  * state machine gets one, a server/http/cli file gets a sequence, anything else is
  * `unsupported` — so the whole L4 → L1 path can be clicked through without Claude.
+ *
+ * Every level, L1 included, carries a specification text (`narrative`): an intro that
+ * mentions the nodes as `[[slug]]` and continues the parent section when there is one,
+ * and a section per non-boundary node naming its neighbours over the edges.
  */
 export function indexDerivedReply(req: GenerateRequest): AgentGraph {
   const { index, scope } = req;
@@ -102,7 +106,10 @@ export function indexDerivedReply(req: GenerateRequest): AgentGraph {
   const inScope = (file: string) =>
     scope.paths.includes('.') || scope.paths.some((p) => file === p || file.startsWith(`${p.replace(/\/+$/, '')}/`));
 
-  if (scope.level === 'L1') return behaviorReply(req, graph);
+  if (scope.level === 'L1') {
+    const reply = behaviorReply(req, graph);
+    return { ...reply, narrative: fakeNarrative(req, reply) };
+  }
 
   if (scope.level === 'L4') {
     // The workspace packages are the applications; the root package is one too unless
@@ -185,7 +192,85 @@ export function indexDerivedReply(req: GenerateRequest): AgentGraph {
       group: '',
     });
   }
+  graph.narrative = fakeNarrative(req, graph);
   return graph;
+}
+
+const LEVEL_WORDS: Record<Level, string> = {
+  L4: 'applications and packages',
+  L3: 'subsystems',
+  L2: 'entities',
+  L1: 'behaviour',
+};
+
+/** "a", "a and b", "a, b and c". */
+function listing(items: string[]): string {
+  if (items.length <= 1) return items.join('');
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+/**
+ * The fake agent's text over its own reply: deterministic, built from the nodes and
+ * edges alone, honest about having read nothing. Relations are named in prose; an
+ * unconfirmed one says so, with its reason.
+ */
+function fakeNarrative(req: GenerateRequest, graph: AgentGraph): AgentGraph['narrative'] {
+  const { scope } = req;
+  const mention = (slug: string) => `[[${slug}]]`;
+  const inner = graph.nodes.filter((n) => !n.boundary);
+  const outer = graph.nodes.filter((n) => n.boundary);
+  const paragraphsOut: string[] = [];
+
+  const parentText = req.parent?.text;
+  if (req.parent) {
+    const from = parentText?.section?.heading || req.parent.node.title;
+    paragraphsOut.push(
+      `This continues "${from}" of ${req.parent.scope.label} one level deeper: ${scope.label}, at the level of ${LEVEL_WORDS[scope.level]}.`,
+    );
+  }
+  if (!graph.behavior.supported) {
+    paragraphsOut.push(`No behaviour view is given for ${scope.label}: ${graph.behavior.reason}`);
+    return { intro: paragraphsOut.join('\n\n'), sections: [] };
+  }
+  const kindWords: Record<string, string> = {
+    'state-machine': 'a state machine with the states',
+    sequence: 'a sequence between',
+    flow: 'a flow through the steps',
+  };
+  if (inner.length > 0) {
+    const lead = kindWords[graph.diagramKind] ?? `${scope.label} consists of`;
+    paragraphsOut.push(
+      `${scope.level === 'L1' ? `${scope.label} is described as ${lead}` : lead} ${listing(inner.map((n) => mention(n.slug)))}.`,
+    );
+  } else {
+    paragraphsOut.push(`The fake agent found no ${LEVEL_WORDS[scope.level]} in ${scope.label}.`);
+  }
+  if (outer.length > 0) {
+    paragraphsOut.push(`Outside this area it touches ${listing(outer.map((n) => mention(n.slug)))}.`);
+  }
+  paragraphsOut.push(
+    'The fake agent read only the repository index, so this text restates the parts and their relations; it explains nothing the code was checked for.',
+  );
+
+  const relationText = (edge: AgentGraph['edges'][number], fromSide: boolean): string => {
+    const other = mention(fromSide ? edge.to : edge.from);
+    const what = edge.label ? `${edge.kind} (${edge.label})` : edge.kind;
+    const sentence = fromSide ? `It ${what} → ${other}` : `${other} ${what} → it`;
+    return edge.confirmed ? `${sentence}.` : `${sentence} — unconfirmed: ${edge.reason || 'not checked'}.`;
+  };
+  const sections = inner.map((n) => {
+    const outgoing = graph.edges.filter((e) => e.from === n.slug).map((e) => relationText(e, true));
+    const incoming = graph.edges.filter((e) => e.to === n.slug && e.from !== n.slug).map((e) => relationText(e, false));
+    const relations = [...outgoing, ...incoming];
+    return {
+      slug: n.slug,
+      heading: n.title,
+      body: [n.summary, relations.length > 0 ? relations.join(' ') : 'No relation to the other parts was found.']
+        .filter(Boolean)
+        .join('\n\n'),
+    };
+  });
+  return { intro: paragraphsOut.join('\n\n'), sections };
 }
 
 /** Counts lines the way validation does: a trailing newline does not add a line. */

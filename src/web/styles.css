@@ -31,7 +31,7 @@ pre {
 /*
  * A flex column rather than fixed grid rows: the stale and error banners are
  * conditional, so any row template would hand the flexible row to whichever child
- * happens to be in that position and collapse the canvas.
+ * happens to be in that position and collapse the document.
  */
 .sz-app {
   display: flex;
@@ -122,230 +122,318 @@ pre {
   padding: 12px 14px 16px;
 }
 
-.sz-canvas {
-  position: relative;
+/* The specification document of one level: scrolls on its own, reads at a text width. */
+.sz-doc-scroll {
   min-height: 0;
+  overflow: auto;
   background: var(--panel);
 }
 
-.sz-legend {
-  position: absolute;
-  left: 12px;
-  bottom: 12px;
-  display: flex;
-  gap: 14px;
-  flex-wrap: wrap;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px 10px;
-  font-size: 11px;
+.sz-doc {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 20px 28px 48px;
+  line-height: 1.55;
+}
+
+.sz-doc-head {
+  margin-bottom: 10px;
+}
+
+.sz-doc-level {
+  margin: 0;
   color: var(--muted);
-  z-index: 5;
-}
-
-.sz-legend span {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.sz-swatch {
-  display: inline-block;
-  width: 16px;
-  height: 10px;
-}
-
-.sz-swatch-node {
-  border: 1px solid #5b6b7f;
-  background: #eef3fb;
-}
-
-.sz-swatch-boundary {
-  border: 1px dashed #5b6b7f;
-  background: #f4f5f7;
-}
-
-.sz-swatch-confirmed {
-  height: 0;
-  border-top: 2px solid #5b6b7f;
-}
-
-.sz-swatch-unverified {
-  height: 0;
-  border-top: 2px dashed #b2893f;
-}
-
-/* React Flow node styling: the dashed outline means "not code of this repository". */
-.sz-node {
-  border: 1px solid #5b6b7f;
-  border-radius: 7px;
-  background: #eef3fb;
-  padding: 8px;
   font-size: 12px;
-  text-align: center;
-  overflow: hidden;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 
-.sz-node-boundary {
-  border-style: dashed;
-  background: #f4f5f7;
-  color: var(--muted);
+.sz-doc-title {
+  margin: 2px 0 0;
+  font-size: 22px;
 }
 
-.sz-node-openable {
-  box-shadow: inset 0 -3px 0 rgba(47, 111, 208, 0.35);
-  cursor: pointer;
+.sz-doc-p {
+  margin: 6px 0;
+  white-space: pre-line;
 }
 
-.sz-node-shared {
-  background: #f3eefb;
+.sz-doc-intro {
+  font-size: 15px;
+  margin-bottom: 8px;
 }
 
-.sz-legend-hint {
-  flex-basis: 100%;
-  font-size: 10px;
-}
-
-/* Behaviour views (L1): the role of a state or step is a marker on the node. */
-.sz-node-initial {
-  padding-left: 22px;
-}
-
-.sz-node-initial::before {
-  content: '';
-  position: absolute;
-  left: 8px;
-  top: 50%;
-  width: 10px;
-  height: 10px;
-  margin-top: -5px;
-  border-radius: 50%;
-  background: #2b3a4e;
-}
-
-.sz-node-final {
-  border-width: 1px;
-  box-shadow: inset 0 0 0 3px var(--panel), inset 0 0 0 4px #5b6b7f;
-}
-
-.sz-node-decision {
-  background: #fff6dc;
-  border-color: #b2893f;
-  border-radius: 18px;
-}
-
-.sz-swatch-initial {
-  border: 1px solid #5b6b7f;
-  background: #eef3fb radial-gradient(circle at 5px 50%, #2b3a4e 0 2.5px, transparent 3px);
-}
-
-.sz-swatch-final {
-  border: 1px solid #5b6b7f;
-  box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 3px #5b6b7f;
-  background: #eef3fb;
-}
-
-.sz-swatch-decision {
-  border: 1px solid #b2893f;
-  background: #fff6dc;
-  border-radius: 5px;
-}
-
-.sz-swatch-async {
-  height: 0;
-  border-top: 2px solid #5b6b7f;
-  position: relative;
-}
-
-.sz-swatch-return {
-  height: 0;
-  border-top: 2px dashed #5b6b7f;
-}
-
-/* The sequence canvas: plain SVG, scrollable, same selection colours as the graph. */
-.sz-sequence {
-  overflow: auto;
-  padding: 8px;
-}
-
-.sz-seq-svg {
-  display: block;
-  font-size: 12px;
-}
-
-.sz-seq-box {
-  fill: #eef3fb;
-  stroke: #5b6b7f;
-  stroke-width: 1;
-}
-
-.sz-seq-boundary .sz-seq-box {
-  fill: #f4f5f7;
-}
-
-.sz-seq-boundary .sz-seq-title {
-  fill: var(--muted);
-}
-
-.sz-seq-title {
-  fill: #1f2a3a;
-  pointer-events: none;
-}
-
-.sz-seq-lifeline {
-  stroke: #b7c0cc;
-  stroke-width: 1;
-  stroke-dasharray: 4 4;
-}
-
-.sz-seq-participant,
-.sz-seq-message {
-  cursor: pointer;
-}
-
-.sz-seq-label {
-  font-size: 11px;
-  pointer-events: none;
-}
-
-.sz-seq-group rect {
-  fill: rgba(47, 111, 208, 0.04);
-  stroke: #b7c0cc;
-  stroke-dasharray: 3 3;
-}
-
-.sz-seq-group-label {
-  font-size: 10px;
-  fill: var(--muted);
-  text-transform: none;
-}
-
-.sz-seq-selected .sz-seq-box {
-  fill: #dce8fb;
-  stroke: var(--accent);
-  stroke-width: 2;
-}
-
-.sz-seq-focused .sz-seq-box {
-  stroke: var(--accent);
-  stroke-width: 3;
-}
-
-.sz-seq-selected .sz-seq-line {
-  stroke-width: 2.5;
-  filter: drop-shadow(0 0 2px rgba(47, 111, 208, 0.55));
-}
-
-.sz-seq-focused .sz-seq-line {
-  stroke-width: 3;
-}
-
-.sz-seq-unverified .sz-seq-label {
+.sz-doc-notext {
   font-style: italic;
 }
 
-/* No behaviour view: the agent's reason, in place of a canvas. */
+/* A mention: a node named in the text, linked into the model. */
+.sz-mention {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid rgba(47, 111, 208, 0.35);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.sz-mention:hover {
+  background: #eef3fb;
+}
+
+/* A boundary node is not code of this area (SPEC §4.4): dashed underline. */
+.sz-mention-boundary {
+  border-bottom-style: dashed;
+}
+
+.sz-mention-selected {
+  background: #dce8fb;
+}
+
+.sz-mention-focused {
+  outline: 2px solid rgba(47, 111, 208, 0.45);
+}
+
+.sz-section {
+  margin: 18px -10px 0;
+  padding: 6px 10px 8px;
+  border-left: 3px solid transparent;
+  border-radius: 4px;
+}
+
+.sz-section-head {
+  margin: 0;
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sz-section-title {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.sz-section-title:hover {
+  color: var(--accent);
+}
+
+.sz-section-meta {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sz-section-selected {
+  background: #f1f6fe;
+  border-left-color: var(--accent);
+}
+
+.sz-section-focused {
+  box-shadow: 0 0 0 2px rgba(47, 111, 208, 0.25);
+}
+
+.sz-section-unlinked {
+  opacity: 0.85;
+}
+
+/* What an open change touches: marked in the text as well as listed in the ChangePanel. */
+.sz-section-affected {
+  border-left-color: #c0702a;
+}
+
+.sz-affected-mark {
+  box-shadow: inset 0 -2px 0 #e0a060;
+}
+
+.sz-badge-affected {
+  border-color: #e7c39d;
+  background: #fdf0e2;
+  color: #8a4b12;
+}
+
+.sz-open-deeper {
+  margin: 6px 0 2px;
+}
+
+.sz-basket-box {
+  margin: 0;
+  cursor: pointer;
+}
+
+.sz-relations-block h4,
+.sz-doc-rest h3,
+.sz-behavior h3 {
+  margin: 10px 0 4px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.sz-relation,
+.sz-message {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  padding: 1px 0;
+}
+
+.sz-relation-link {
+  color: var(--text);
+  text-decoration: none;
+  border-bottom: 1px dotted var(--muted);
+}
+
+.sz-relation-link:hover {
+  color: var(--accent);
+}
+
+.sz-relation-selected {
+  background: #f1f6fe;
+}
+
+.sz-relation-focused {
+  outline: 2px solid rgba(47, 111, 208, 0.3);
+}
+
+/* An unverified relation: not backed by evidence that survived validation (SPEC §5.4). */
+.sz-relation-unverified .sz-relation-link {
+  color: var(--warn);
+  font-style: italic;
+  border-bottom-style: dashed;
+}
+
+.sz-unconfirmed-reason {
+  color: var(--warn);
+  font-size: 12px;
+}
+
+.sz-doc-rest {
+  margin-top: 26px;
+  border-top: 1px solid var(--border);
+}
+
+.sz-rest {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.sz-rest-item {
+  padding: 6px 8px;
+  margin: 0 -8px;
+  border-left: 3px solid transparent;
+}
+
+.sz-rest-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sz-rest-summary {
+  margin-left: 22px;
+}
+
+/* L1: the behaviour built from the nodes and edges. */
+.sz-behavior {
+  margin: 14px 0 6px;
+  padding: 8px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.sz-transitions {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+
+.sz-transitions th,
+.sz-transitions td {
+  text-align: left;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: baseline;
+}
+
+.sz-transitions th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.sz-role-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sz-role-initial,
+.sz-role-start {
+  color: #2d7a3f;
+}
+
+.sz-role-final,
+.sz-role-end {
+  color: #7a2d2d;
+}
+
+.sz-role-decision {
+  color: #6a4a9a;
+}
+
+.sz-messages,
+.sz-steps,
+.sz-step-next {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.sz-messages {
+  padding-left: 0;
+}
+
+.sz-message-no {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  min-width: 1.6em;
+}
+
+.sz-message-group {
+  list-style: none;
+  margin: 4px 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid #c9d6ea;
+}
+
+.sz-message-group-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #2b3a4e;
+}
+
+.sz-message-group .sz-messages {
+  margin: 2px 0;
+}
+
+.sz-message-return .sz-relation-link {
+  font-style: italic;
+}
+
+.sz-step {
+  margin: 4px 0;
+}
+
+.sz-step-next {
+  list-style: none;
+}
+
+/* No behaviour view: the agent's reason, in place of the document. */
 .sz-unsupported {
   display: flex;
   align-items: center;
@@ -381,53 +469,6 @@ pre {
   border-color: #c9d6ea;
   background: #eef3fb;
   color: #2b3a4e;
-}
-
-/* In the basket: tinted. Focused (shown in the inspector): the stronger outline. */
-.sz-node-selected {
-  border-color: var(--accent);
-  background: #dce8fb;
-  box-shadow: 0 0 0 2px rgba(47, 111, 208, 0.25);
-}
-
-.sz-node-selected.sz-node-openable {
-  box-shadow: 0 0 0 2px rgba(47, 111, 208, 0.25), inset 0 -3px 0 rgba(47, 111, 208, 0.35);
-}
-
-.sz-node-focused {
-  border-color: var(--accent);
-  border-width: 2px;
-}
-
-/* React Flow's own selection outline is replaced by the basket/focus styles above. */
-.react-flow__node-default.selected,
-.react-flow__node-default.selected:hover,
-.react-flow__node-default:focus,
-.react-flow__node-default:focus-visible {
-  box-shadow: none;
-}
-
-.react-flow__node-default.selected.sz-node-selected,
-.react-flow__node-default.selected.sz-node-selected:hover {
-  box-shadow: 0 0 0 2px rgba(47, 111, 208, 0.25);
-}
-
-.sz-edge-selected .react-flow__edge-path {
-  filter: drop-shadow(0 0 2px rgba(47, 111, 208, 0.55));
-}
-
-.react-flow__selection {
-  background: rgba(47, 111, 208, 0.08);
-  border: 1px dashed var(--accent);
-}
-
-/*
- * React Flow draws a group-selection rectangle over the selected nodes once a marquee
- * ends, and it catches every click until the pane is clicked. The basket is the
- * selection here, so the rectangle has no job and must not swallow clicks.
- */
-.react-flow__nodesselection-rect {
-  display: none;
 }
 
 .sz-inspector {
