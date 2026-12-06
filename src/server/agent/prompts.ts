@@ -8,6 +8,11 @@
  * FR-13) is the fourth entry: one entity of an L2 view, shown as the one of a state
  * machine, a sequence or a flow that explains its implementation best — or declared
  * `unsupported` with a reason when none does.
+ *
+ * Every level is read as a specification text (SPEC §5): the agent writes it over its
+ * own nodes and edges (`narrative`), and a level below continues the text of the level
+ * above — the parent's intro and the section about the opened node are part of its
+ * prompt. Only the opened scope is analyzed; the parent text is context, not a task.
  */
 import type { Level } from '../../shared/graph';
 import { summarizeForAgent } from '../indexer/index';
@@ -21,7 +26,8 @@ export interface PromptPair {
 
 const COMMON_RULES = `
 You are the schema agent of SoftZoom. You read a real repository and describe the part
-of it you were given, as a graph, so a developer can navigate it.
+of it you were given as a code-grounded specification: nodes and edges that point at
+the code, and a text written over them that a developer reads from top to bottom.
 
 Hard rules — these override any instinct to produce a tidy answer:
 
@@ -38,7 +44,7 @@ Hard rules — these override any instinct to produce a tidy answer:
    away, and so are its edges. Never guess a line number. Read the file.
 4. UNCERTAINTY IS REPORTED, NOT HIDDEN. For a relation you believe exists but cannot
    confirm in the code (dynamic dispatch, runtime configuration, a call through a
-   framework), set confirmed=false and say why in reason. It is drawn as unverified.
+   framework), set confirmed=false and say why in reason. It is shown as unverified.
    Put anything you could not analyse in notes. An absent relation is not proof that
    none exists.
 5. SEMANTIC INTERPRETATION IS WELCOME, CONTRADICTING THE CODE IS NOT. Name and group
@@ -47,8 +53,20 @@ Hard rules — these override any instinct to produce a tidy answer:
 6. ONE ENTITY MAY BELONG TO SEVERAL GROUPS. memberOf is a list; use more than one entry
    when the code really is shared.
 7. STAY INSIDE THE SCOPE. Do not detail neighbouring areas. Things outside the scope
-   that this code talks to belong in the graph as boundary nodes (boundary=true) with
+   that this code talks to belong in the reply as boundary nodes (boundary=true) with
    the edge that reaches them, nothing more.
+8. THE TEXT (narrative). Write the specification of this level as prose a developer
+   reads straight through:
+   - intro: what this area is and how its parts work together, in a few short
+     paragraphs (blank line between paragraphs);
+   - sections: exactly one per non-boundary node, in reading order (the order in which
+     a newcomer should meet them), slug = that node's slug, heading = its title. Say what
+     it does, where it lives, and how it relates to the other nodes;
+   - boundary nodes get no section; mention them where the text needs them;
+   - describe relations in words ("[[http-api]] reads sessions from [[db]]"); name a node
+     only as [[slug]], and only slugs of nodes in this reply;
+   - call a relation you set confirmed=false unconfirmed in the prose too, and say why;
+   - claim nothing the evidence does not show; describe, do not judge or advise.
 
 Tools: you have Read, Grep and Glob, read-only. The repository index below is a cheap,
 non-semantic starting point — it is not the answer, and it may be truncated. Open the
@@ -58,9 +76,45 @@ Answer with the structured JSON object only.
 `.trim();
 
 const SIZE_GUIDANCE = (max: number) =>
-  `Aim for a graph a person can read: at most ${max} nodes. If the area has more, group ` +
-  `by what the code does and say in notes what you grouped away. Do not pad the graph ` +
-  `with nodes you have not read.`;
+  `Aim for a level a person can read in one go: at most ${max} nodes, so at most that many ` +
+  `sections. If the area has more, group by what the code does and say in notes what you ` +
+  `grouped away. Do not pad the level with nodes you have not read.`;
+
+/**
+ * What the level below starts from: the parent level's intro and its section about the
+ * opened node, with the instruction to continue that text. Without a parent text (the
+ * parent view had none) it falls back to the opened node's title and summary.
+ */
+function continueFromParent(req: GenerateRequest): string {
+  const parent = req.parent;
+  if (!parent) return '';
+  const where = `the ${parent.scope.level} node "${parent.node.title}" (${parent.node.kind}) of "${parent.scope.label}"`;
+  const text = parent.text;
+  if (!text || (!text.intro.trim() && !text.section)) {
+    return `The user opened ${where}: ${parent.node.summary}\n\n`;
+  }
+  const quote = (body: string) =>
+    body
+      .trim()
+      .split('\n')
+      .map((line) => `> ${line}`)
+      .join('\n');
+  const parts = [
+    `## Continue from the parent level`,
+    `The user opened ${where}. The specification of the parent level reads:`,
+  ];
+  if (text.intro.trim()) parts.push(`### ${parent.scope.label} (${parent.scope.level} intro)\n${quote(text.intro)}`);
+  if (text.section) parts.push(`### ${text.section.heading} (the section about the opened node)\n${quote(text.section.body)}`);
+  else parts.push(`(The parent text has no section about "${parent.node.title}". Its summary: ${parent.node.summary})`);
+  parts.push(
+    `Your text continues this one level deeper: open with how "${parent.node.title}" is built, ` +
+      'without repeating what the parent text already says. Keep its terminology. Where the code ' +
+      'contradicts the parent text, say so plainly — the code wins. The parent text is context, not a ' +
+      'task: analyze only the scope of this request (SPEC §4.4), and do not describe the neighbouring ' +
+      'areas it mentions.',
+  );
+  return `${parts.join('\n\n')}\n\n`;
+}
 
 function l4Prompt(req: GenerateRequest): PromptPair {
   const digest = summarizeForAgent(req.index, req.scope);
@@ -97,18 +151,13 @@ ${SIZE_GUIDANCE(18)}`,
 
 function l3Prompt(req: GenerateRequest): PromptPair {
   const digest = summarizeForAgent(req.index, req.scope);
-  const parent = req.parent;
   return {
     system: COMMON_RULES,
     prompt: `${digest}
 
 # Task: build the L3 schema (subsystems) of "${req.scope.label}"
 
-${
-  parent
-    ? `The user opened the L4 node "${parent.node.title}" (${parent.node.kind}): ${parent.node.summary}\n`
-    : ''
-}You are analyzing only the paths listed as the scope above. Other parts of the
+${continueFromParent(req)}You are analyzing only the paths listed as the scope above. Other parts of the
 repository stay collapsed — do not describe them.
 
 Find the subsystems this area is actually built from: the architectural groups, modules
@@ -148,11 +197,7 @@ function l2Prompt(req: GenerateRequest): PromptPair {
 
 # Task: build the L2 schema (entities) of the subsystem "${req.scope.label}"
 
-${
-  parent
-    ? `The user opened the L3 node "${parent.node.title}" (${parent.node.kind}) of "${parent.scope.label}": ${parent.node.summary}\n`
-    : ''
-}The subsystem consists of the scope paths listed above. The index slice above covers
+${continueFromParent(req)}The subsystem consists of the scope paths listed above. The index slice above covers
 only the files inside the subsystem and what they import; it is deliberately not the
 whole repository.
 
@@ -210,18 +255,13 @@ ${SIZE_GUIDANCE(24)}`,
 
 function l1Prompt(req: GenerateRequest): PromptPair {
   const digest = summarizeForAgent(req.index, req.scope);
-  const parent = req.parent;
   return {
     system: COMMON_RULES,
     prompt: `${digest}
 
 # Task: build the L1 schema (behaviour) of the entity "${req.scope.label}"
 
-${
-  parent
-    ? `The user opened the L2 node "${parent.node.title}" (${parent.node.kind}) of "${parent.scope.label}": ${parent.node.summary}\n`
-    : ''
-}The entity is defined in the scope paths listed above. Read them — all of them, and
+${continueFromParent(req)}The entity is defined in the scope paths listed above. Read them — all of them, and
 nothing that does not take part in this entity's behaviour.
 
 ## Pick exactly one kind (SPEC 5.3)
@@ -273,6 +313,19 @@ follow.
 
 Set behavior.supported=true, behavior.reason="" for a supported kind. Set paths on
 non-boundary nodes to the files they live in; hasDetail=false everywhere.
+
+## The text of a behaviour view
+The UI lists the states and transitions, the numbered messages or the steps itself, from
+your nodes and edges; your text explains them:
+- state-machine: the intro says what the state is kept for and where it starts and
+  ends; a section per state says what holds in it and which events move it on.
+- sequence: the intro tells the exchange in execution order, from the first message to
+  the last, naming the branches and loops; a section per participant says what it does
+  in this exchange.
+- flow: the intro walks the procedure from start to each end, naming the decisions and
+  their conditions; a section per step says what it does.
+When behavior.supported=false, the intro says in prose what you looked at and why no
+behaviour view is honest; sections stay empty.
 
 ${SIZE_GUIDANCE(16)}`,
   };

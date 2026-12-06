@@ -722,3 +722,137 @@ describe('behaviour views (L1)', () => {
     expect(issues).toEqual([]);
   });
 });
+
+describe('specification text', () => {
+  const at = (file: string) => [{ file, startLine: 1, endLine: 1 }];
+  const narrative = (intro: string, sections: Array<{ slug: string; heading?: string; body: string }>) => ({
+    intro,
+    sections: sections.map((s) => ({ slug: s.slug, heading: s.heading ?? s.slug, body: s.body })),
+  });
+
+  it('rewrites every mention to the final node id, de-collided slugs included', () => {
+    const { view, issues } = run(
+      agentGraph(
+        [
+          { slug: 'HTTP API', title: 'HTTP API', evidence: at('src/index.ts') },
+          { slug: 'http-api', title: 'http-api', evidence: at('src/util/log.ts') },
+          { slug: 'db', title: 'Database', boundary: true, evidence: at('src/index.ts') },
+        ],
+        [],
+        {
+          narrative: narrative('[[HTTP API]] and [[http-api]] both write to [[db]]. [[ http-api ]] again.', [
+            { slug: 'HTTP API', heading: 'The [[HTTP API]]', body: 'Calls [[http-api]].\n\nThen [[db]].' },
+            { slug: 'http-api', body: 'Logs.' },
+          ]),
+        },
+      ),
+    );
+    expect(issues).toHaveLength(0);
+    expect(view.narrative.intro).toBe(
+      '[[L4:root/http-api]] and [[L4:root/http-api-2]] both write to [[L4:root/db]]. [[L4:root/http-api-2]] again.',
+    );
+    expect(view.narrative.sections).toEqual([
+      { nodeId: 'L4:root/http-api', heading: 'The HTTP API', body: 'Calls [[L4:root/http-api-2]].\n\nThen [[L4:root/db]].' },
+      { nodeId: 'L4:root/http-api-2', heading: 'http-api', body: 'Logs.' },
+    ]);
+    // Every non-boundary node has its section, and there is text: nothing to note.
+    expect(view.notes).toEqual([]);
+  });
+
+  it('turns a mention of an unknown node into the plain slug, with one note per slug', () => {
+    const { view } = run(
+      agentGraph([{ slug: 'app', evidence: at('src/index.ts') }], [], {
+        narrative: narrative('[[app]] talks to [[ghost]] and to [[ghost]] again.', [{ slug: 'app', body: 'See [[ghost]].' }]),
+      }),
+    );
+    expect(view.narrative.intro).toBe('[[L4:root/app]] talks to ghost and to ghost again.');
+    expect(view.narrative.sections[0]!.body).toBe('See ghost.');
+    const notes = view.notes.filter((n) => n.includes('"ghost"'));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('not a node of this view');
+  });
+
+  it('turns a mention of a dropped node into its title, and keeps that node\'s section unlinked', () => {
+    const { view, issues } = run(
+      agentGraph(
+        [
+          { slug: 'app', evidence: at('src/index.ts') },
+          { slug: 'gone', title: 'Gone Service', evidence: at('src/does-not-exist.ts') },
+        ],
+        [],
+        {
+          narrative: narrative('[[app]] calls [[gone]].', [
+            { slug: 'app', body: 'The app.' },
+            { slug: 'gone', heading: 'Gone Service', body: 'It was described, but [[gone]] has no code.' },
+          ]),
+        },
+      ),
+    );
+    expect(issues.map((i) => i.kind)).toEqual(['evidence-missing-file', 'node-dropped']); // the text adds no issue
+    expect(view.narrative.intro).toBe('[[L4:root/app]] calls Gone Service.');
+    expect(view.narrative.sections[1]).toEqual({
+      nodeId: null,
+      heading: 'Gone Service',
+      body: 'It was described, but Gone Service has no code.',
+    });
+    expect(view.notes.some((n) => n.includes('"Gone Service", which did not survive validation; the mention'))).toBe(true);
+    expect(view.notes.some((n) => n.includes('section "Gone Service"') && n.includes('without a link'))).toBe(true);
+  });
+
+  it('keeps a second section about the same node, a section of an unknown slug, and lists nodes without a section', () => {
+    const { view } = run(
+      agentGraph(
+        [
+          { slug: 'a', title: 'A', evidence: at('src/index.ts') },
+          { slug: 'b', title: 'B', evidence: at('src/index.ts') },
+          { slug: 'ext', title: 'Ext', boundary: true, evidence: at('src/index.ts') },
+        ],
+        [],
+        { narrative: narrative('Intro.', [{ slug: 'a', body: 'one' }, { slug: 'a', body: 'two' }, { slug: 'zzz', body: 'three' }]) },
+      ),
+    );
+    expect(view.narrative.sections.map((s) => s.nodeId)).toEqual(['L4:root/a', null, null]);
+    expect(view.narrative.sections.map((s) => s.body)).toEqual(['one', 'two', 'three']);
+    expect(view.notes.some((n) => n.includes('second section about "A"'))).toBe(true);
+    expect(view.notes.some((n) => n.includes('names "zzz"'))).toBe(true);
+    // B has no section; the boundary node needs none.
+    expect(view.notes.some((n) => n.includes('no section for "B"') && !n.includes('"Ext"'))).toBe(true);
+  });
+
+  it('never rejects a reply because of its text: a missing or malformed one validates, with a note', () => {
+    const base = agentGraph([{ slug: 'app', evidence: at('src/index.ts') }]);
+    const { narrative: _drop, ...withoutText } = base;
+    for (const raw of [withoutText, { ...base, narrative: { intro: 42, sections: [{ slug: 'app' }] } }]) {
+      const parsed = parseAgentGraph(raw);
+      const { view } = run(parsed);
+      expect(view.nodes).toHaveLength(1);
+      expect(view.narrative).toEqual({ intro: '', sections: [] });
+      expect(view.notes.some((n) => n.includes('no specification text'))).toBe(true);
+    }
+    // An empty reply has nothing to describe, so nothing is missing.
+    expect(run(agentGraph([], [], { narrative: { intro: '', sections: [] } })).view.notes).toEqual([]);
+  });
+
+  it('gives the same text when a cached raw reply is validated again', () => {
+    const raw = agentGraph([{ slug: 'app', evidence: at('src/index.ts') }, { slug: 'b', evidence: at('src/index.ts') }], [
+      { from: 'app', to: 'b', evidence: at('src/index.ts') },
+    ]);
+    const first = run(parseAgentGraph(JSON.parse(JSON.stringify(raw))));
+    const second = run(parseAgentGraph(JSON.parse(JSON.stringify(raw))));
+    expect(second.view.narrative).toEqual(first.view.narrative);
+    expect(first.view.narrative.sections[0]!.body).toBe('app body. It talks to [[L4:root/b]].');
+  });
+
+  it('keeps the intro of an unsupported L1 view as plain text, with no anchored section', () => {
+    const l1Scope: ScopeRef = { level: 'L1', id: 'L2:L3:L4:root/app/http/handler', label: 'handler', paths: ['src/server'] };
+    const raw = l1Graph('unsupported', [{ slug: 'router', title: 'Router', evidence: at('src/index.ts') }], [], {
+      supported: false,
+      reason: 'runtime routes',
+    });
+    raw.narrative = narrative('The [[router]] decides at runtime.', [{ slug: 'router', body: 'Dispatches.' }]);
+    const { view } = validateView({ repoPath: repo, scope: l1Scope, snapshot, raw });
+    expect(view.behavior.supported).toBe(false);
+    expect(view.narrative.intro).toBe('The Router decides at runtime.');
+    expect(view.narrative.sections).toEqual([{ nodeId: null, heading: 'router', body: 'Dispatches.' }]);
+  });
+});

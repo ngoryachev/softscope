@@ -24,6 +24,17 @@ export interface SiblingRef {
   paths: string[];
 }
 
+/**
+ * The parent level's text, so the level below continues it rather than starting over:
+ * the parent view's intro and the section about the opened node. Mentions are already
+ * plain words (node titles), not ids — the agent of this level reads prose.
+ */
+export interface ParentText {
+  intro: string;
+  /** Null when the parent text has no section about the opened node. */
+  section: { heading: string; body: string } | null;
+}
+
 export interface GenerateRequest {
   repoPath: string;
   index: RepoIndex;
@@ -33,7 +44,7 @@ export interface GenerateRequest {
    * The node the user opened, the view it came from, and that view's other
    * non-boundary nodes — the neighbouring subsystems an L2 boundary node may belong to.
    */
-  parent?: { scope: ScopeRef; node: GraphNode; siblings?: SiblingRef[] };
+  parent?: { scope: ScopeRef; node: GraphNode; siblings?: SiblingRef[]; text?: ParentText };
   signal?: AbortSignal;
   /** Called for every tool call the agent makes, so the UI can show what it is doing. */
   onProgress?: (event: AgentActivity) => void;

@@ -1,9 +1,10 @@
 # SoftZoom
 
-**SoftZoom** is a local web app that explores a codebase visually. An AI agent reads the
-repository and builds multi-level, interactive diagrams of what the code actually does —
-you navigate them instead of reading files, and every box and arrow links back to the
-lines of code it came from.
+**SoftZoom** is a local web app that explores a codebase as a specification. An AI agent
+reads the repository and writes a multi-level, linked specification of what the code
+actually does — one document per level that reads straight through and continues the
+level above. You navigate it instead of reading files: every part named in the text is a
+link, and every part and relation leads back to the lines of code it came from.
 
 Product concept and scope: [`docs/SPEC.md`](docs/SPEC.md). The repository name is
 `softscope`; the product is SoftZoom.
@@ -19,28 +20,35 @@ All five steps of the product cycle — **Explore**, **Zoom**, **Select**,
 - **L2** — the entities of one subsystem: classes, services, functions, state modules,
   key types, and the calls, imports, data and events between them. Generated when you
   open the subsystem, from its own files and their direct imports only. The agent picks
-  a component graph or a data-flow diagram, whichever explains the subsystem better
-  (SPEC §5.3). An entity of a neighbouring subsystem that the code reaches appears as a
-  **boundary node linked to its subsystem** — one click takes you there — and an entity
-  shared with a neighbouring subsystem is listed as a member of both rather than drawn
+  a component graph or a data flow, whichever explains the subsystem better (SPEC §5.3);
+  in a data flow every relation names the data it carries. An entity of a neighbouring
+  subsystem that the code reaches appears as a **boundary node linked to its subsystem** — one click takes you there — and an entity
+  shared with a neighbouring subsystem is listed as a member of both rather than described
   twice (SPEC §5.1).
 - **L1** — the behaviour of one entity of an L2 view, generated when you open it: a
   **state machine**, a **sequence** or a **flow**, whichever explains the implementation
   best — or an honest **"not available"** with the agent's reason when none does. See
   [Behaviour views (L1)](#behaviour-views-l1).
+- **Every level is a document** (SPEC §5): the scope's intro, then one section per part
+  in reading order. Parts named in the text are links; each section says where the part
+  lives, offers **Open level below** when it has more detail, and lists its relations.
+  The agent of a deeper level gets the parent's intro and the section about the opened
+  part, and continues that text. See [Reading the specification](#reading-the-specification).
 - Breadcrumbs L4 → L3 → L2 → L1; going back up is served from memory, not regenerated.
-- Clicking a node shows what it is, which subsystems it belongs to, and its code links;
-  a link opens the file with the evidence lines highlighted.
-- **Selection across levels** (SPEC §6.3, FR-07): click, Shift/Ctrl/Cmd+click and a
-  marquee put nodes and relations into a basket that survives navigating between L4,
-  L3 and L2. The **Context** panel turns the basket into the structured AI context of
+- Clicking a mention, a section heading or a relation shows what it is, which subsystems
+  it belongs to, and its code links; a link opens the file with the evidence lines
+  highlighted.
+- **Selection across levels** (SPEC §6.3, FR-07): a section's or relation's checkbox, or
+  Shift/Ctrl/Cmd+click on a mention, puts parts and relations into a basket that survives
+  navigating between levels. The **Context** panel turns the basket into the structured AI context of
   SPEC §8.4 (FR-08) — entities, merged file ranges, internal and external relations with
   their confirmed/unverified status, change limits, snapshots and warnings — expands it
   along confirmed dependencies (FR-12), and copies it as Markdown or JSON. The same
   context is served by `POST /api/context`. See
   [Selecting and building context](#selecting-and-building-context).
-- Relations the agent could not confirm in the code are drawn as **unverified** rather
-  than hidden, and boundary nodes are visually distinct from your code (SPEC §5.4).
+- Relations the agent could not confirm in the code are listed as **unverified**, with
+  the reason, rather than hidden — the mark comes from the model, whatever the prose
+  says — and boundary parts are marked as outside the area (SPEC §5.4).
 - Every schema is pinned to a branch, a commit and the state of the working tree, and is
   marked **stale** as soon as the repository moves (SPEC §9.4).
 - Agent results are cached on disk per (repository state, agent, level, scope):
@@ -55,7 +63,7 @@ All five steps of the product cycle — **Explore**, **Zoom**, **Select**,
   tree (a git worktree with your uncommitted changes reproduced), the server re-runs the
   repository's own `typecheck`, `lint` and `test` scripts, and the **Change** panel shows
   the diff per file, which files fall **outside the selected area**, which components of
-  the loaded schemas are affected, the check results, and a callout when the agent says
+  the loaded schemas are affected (also highlighted in the open document), the check results, and a callout when the agent says
   a safe change **needs a wider scope**. You refine, **Apply** the patch to your tree or
   **Discard** it. After Apply the open schema is regenerated if it was affected and the
   other affected schemas get an **Update** button. See
@@ -63,7 +71,30 @@ All five steps of the product cycle — **Explore**, **Zoom**, **Select**,
 
 **MVP limits:** analyzed projects must be TypeScript or JavaScript. A schema is an
 interpretation of code at one moment, not documentation — and a relation SoftZoom does
-not draw is not proof that none exists (SPEC §R5).
+not list is not proof that none exists (SPEC §R5).
+
+## Reading the specification
+
+Each level is generated as **nodes and edges** — the parts and relations, each with
+evidence that the server checks against the code — and a **text** written over them: an
+intro and one section per part that is code of this area, in reading order. Boundary
+parts (outside the area) get no section; they are mentioned where the text needs them.
+
+- **Mentions** are links. A plain click shows the part in the inspector (and scrolls to
+  its section); Shift/Ctrl/Cmd+click puts it in the basket.
+- **Sections** carry a basket checkbox, where the part lives, **Open level below** when
+  the part has more detail, and its **relations**, generated from the edges — each with
+  its own checkbox, and an **unverified** badge with the reason when the code did not
+  confirm it.
+- Parts the text has no section for are listed after it under **Also in this view**, so
+  every part stays selectable.
+- The text is checked like the evidence, on every read: a mention of a part that did not
+  survive validation, or of one that does not exist, becomes plain text, and a section
+  about such a part keeps its text without a link. Each case is explained in the notes.
+  A reply is never rejected because of its text.
+- **Coherence between levels.** When you open a part, the agent of the level below gets
+  the parent's intro and the section about that part and is told to continue them. It
+  still analyzes only the opened scope (SPEC §4.4).
 
 ## Behaviour views (L1)
 
@@ -74,21 +105,22 @@ same scoping (only the files that define the entity are analyzed), the same stal
 banner, progress, Cancel and Regenerate. The agent reads the entity and picks **exactly
 one** of three kinds (SPEC §5.3):
 
-- **State machine** — states with an **initial** (dot) and **final** (double border)
-  marker and the **transitions** between them, each labelled with the event or condition
-  that triggers it. Laid out top to bottom.
-- **Sequence** — **participants** across the top with lifelines, and the **messages**
-  between them top to bottom in execution order: a solid arrow with a filled head is a
-  synchronous call, an open head an asynchronous one, a dashed arrow a return; a labelled
-  band spans the messages of a branch or loop (`loop: for each item`, `alt: valid`).
-  Participants outside the entity — a caller, a callee, a store — are dashed boundary
-  participants with the evidence of the call site only.
-- **Flow** — **steps** with a start, ends and **decisions**, the branch condition on the
-  arrow leaving a decision.
+- **State machine** — the states, with the **initial** and **final** ones marked, and a
+  **transition table**: From | Event / condition | To.
+- **Sequence** — the **participants**, and the **messages** between them as a numbered
+  list in execution order, each with its kind in words (call, async message, returns);
+  the messages of a branch or loop (`loop: for each item`, `alt: valid`) sit together
+  under its label. Participants outside the entity — a caller, a callee, a store — are
+  boundary participants with the evidence of the call site only.
+- **Flow** — the **steps** as an ordered list from the start, the start, ends and
+  **decisions** marked, and the branch condition on the way out of a decision.
+
+The list, table or message list is built by the UI from the nodes and edges; the
+agent's text above and below it explains the behaviour.
 
 Every state, transition, participant, message and step carries evidence and goes through
 the same validation as any other level: an element whose evidence does not resolve is
-dropped, a transition or message the agent could not confirm is drawn **unverified**.
+dropped, a transition or message the agent could not confirm is marked **unverified**.
 On top of that the message order of a sequence is checked and repaired (duplicates, gaps
 and missing numbers are renumbered in the order given and reported), and a role or arrow
 style outside the known set is cleared and reported.
@@ -97,7 +129,7 @@ style outside the known set is cleared and reported.
 reliably from the code — dynamic dispatch, behaviour decided by runtime configuration,
 too little code — the agent answers `behavior.supported: false` with a concrete reason,
 and the UI shows **"Behaviour view not available for …"** with that reason, Regenerate
-and the breadcrumb back. The server never fills a diagram in for it, and the answer is
+and the breadcrumb back. The server never fills a behaviour in for it, and the answer is
 cached like any other result so you do not pay twice (SPEC R1, R5). A reply that claims
 "unsupported" but sends states anyway has them dropped and reported.
 
@@ -112,10 +144,10 @@ transition deliberately unverified), a file under `server/` or named `http*` / `
 three-participant sequence with an async message and a return, anything else "not
 available" with a reason — every element pointing at real lines of that file.
 
-**Limits.** Static analysis only: a diagram shows what the agent could read in the
-code, not what happens at runtime. One kind per entity, chosen by the agent. Nested
+**Limits.** Static analysis only: a behaviour view shows what the agent could read in
+the code, not what happens at runtime. One kind per entity, chosen by the agent. Nested
 branches and loops are flattened to one level of grouping. And as everywhere in
-SoftZoom, a transition or message that is absent from the diagram is not proof that it
+SoftZoom, a transition or message that is absent from the view is not proof that it
 does not happen (SPEC §R5).
 
 ## Selecting and building context
@@ -123,13 +155,13 @@ does not happen (SPEC §R5).
 The selection is a **basket** of nodes and relations, kept per open repository; it is
 cleared when you open another one. Items from several levels can sit in it at once.
 
-- **Click** a node or a relation: it replaces the selection *on the current level* and is
-  shown in the inspector. Items you picked on other levels stay in the basket.
-- **Shift+click**, **Ctrl+click** or **Cmd+click** toggles an item in or out.
-- **Drag** a rectangle on the empty canvas to add the nodes it touches (relations are
-  added by clicking them). Pan with the middle or right mouse button or with Space held
-  down, zoom with the wheel; nodes can still be dragged to tidy the layout.
-- **Double-click** a node to open it one level deeper, as before.
+- **Tick the checkbox** of a section, of a part in **Also in this view**, or of a relation
+  (in a section's relation list, a transition row, a message or a step) to put it in or
+  out of the basket.
+- **Shift+click**, **Ctrl+click** or **Cmd+click** a mention or a relation toggles it too.
+- A **plain click** only inspects: the item is shown in the inspector, the basket is left
+  as it is. Items you picked on other levels stay in the basket.
+- **Open level below** on a section opens that part one level deeper.
 
 The **Context** panel under the inspector lists the basket grouped by level and scope,
 each item with a remove button, and a **Clear** button. **Expand with dependencies**
@@ -315,9 +347,10 @@ npm run typecheck    # tsc -b across shared, server, web and tests
 ```
 
 To work on the UI without spending tokens, run the server with
-`SOFTSCOPE_FAKE_AGENT=1`: a stand-in agent derives a clickable graph from the repository
-index alone, down to a fixed L1 per entity (see [Behaviour views](#behaviour-views-l1)).
-It marks every relation of L4–L2 unverified, because it read no code.
+`SOFTSCOPE_FAKE_AGENT=1`: a stand-in agent derives a clickable specification from the
+repository index alone, down to a fixed L1 per entity (see [Behaviour views](#behaviour-views-l1)),
+with an intro and a section per part at every level. It marks every relation of L4–L2
+unverified, because it read no code.
 
 ### Environment variables
 
@@ -347,7 +380,7 @@ src/server/
   jobs.ts       running agent calls with buffered progress and cancel, shared by generation and changes
   session.ts    one open repository: cache -> agent -> validation, lazy per scope
   http/         the local API
-src/web/        React + Vite UI, React Flow canvas with a dagre layout, SVG sequence canvas
+src/web/        React + Vite UI: the specification document of a level, inspector, context and change panels
 test/           vitest suite, with a small fixture repository under test/fixtures/
 ```
 

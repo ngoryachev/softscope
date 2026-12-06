@@ -1,7 +1,7 @@
 /**
  * Render smoke test for the UI: every screen must render, and the things the user has
- * to be able to trust — code links, the boundary marker and the unverified marker —
- * must actually reach the markup. Rendered with `react-dom/server`, so no DOM
+ * to be able to trust — the text with its links into the model, code links, the boundary
+ * marker and the unverified marker — must actually reach the markup. Rendered with `react-dom/server`, so no DOM
  * environment and no browser are needed.
  */
 import { describe, expect, it } from 'vitest';
@@ -13,14 +13,14 @@ import { ChangePanel } from '../src/web/components/ChangePanel';
 import { ContextPanel } from '../src/web/components/ContextPanel';
 import { FileViewer } from '../src/web/components/FileViewer';
 import { GenerationProgress, formatElapsed } from '../src/web/components/GenerationProgress';
-import { GraphCanvas } from '../src/web/components/GraphCanvas';
 import { Inspector } from '../src/web/components/Inspector';
 import { RepoPicker } from '../src/web/components/RepoPicker';
-import { SequenceCanvas } from '../src/web/components/SequenceCanvas';
 import { SnapshotBar } from '../src/web/components/SnapshotBar';
+import { resetDocumentScroll, SpecDocument } from '../src/web/components/SpecDocument';
+import type { Basket } from '../src/web/selection';
 import type { ChangeStatus, RepoState } from '../src/shared/api';
 import type { GraphEdge, GraphNode, GraphView, Snapshot } from '../src/shared/graph';
-import { SUPPORTED } from './helpers';
+import { EMPTY_NARRATIVE, SUPPORTED } from './helpers';
 
 const snapshot: Snapshot = {
   branch: 'main',
@@ -79,6 +79,13 @@ const view: GraphView = {
   notes: ['the scheduler was not read'],
   snapshot,
   behavior: SUPPORTED,
+  narrative: {
+    intro: 'The repository is one application, [[srv]], which keeps its data in [[db]].',
+    sections: [
+      { nodeId: 'srv', heading: 'The server', body: 'Serves HTTP on localhost.\n\nIt reads from [[db]]; that relation is unconfirmed.' },
+      { nodeId: null, heading: 'Scheduler', body: 'A scheduler the agent described but could not point at.' },
+    ],
+  },
 };
 
 const state: RepoState = {
@@ -128,6 +135,7 @@ const l3View: GraphView = {
   notes: [],
   snapshot,
   behavior: SUPPORTED,
+  narrative: EMPTY_NARRATIVE,
 };
 
 const l2View: GraphView = {
@@ -176,6 +184,7 @@ const l2View: GraphView = {
   notes: [],
   snapshot,
   behavior: SUPPORTED,
+  narrative: EMPTY_NARRATIVE,
 };
 
 /* Behaviour views (L1) of the handler: a state machine, a sequence and an unsupported one. */
@@ -222,6 +231,7 @@ const stateMachineView: GraphView = {
   notes: [],
   snapshot,
   behavior: SUPPORTED,
+  narrative: EMPTY_NARRATIVE,
 };
 
 const sequenceView: GraphView = {
@@ -241,6 +251,7 @@ const sequenceView: GraphView = {
   notes: [],
   snapshot,
   behavior: SUPPORTED,
+  narrative: EMPTY_NARRATIVE,
 };
 
 const unsupportedView: GraphView = {
@@ -251,6 +262,7 @@ const unsupportedView: GraphView = {
   notes: ['the router is configured at runtime'],
   snapshot,
   behavior: { supported: false, reason: 'the handler dispatches through a runtime table of routes' },
+  narrative: { intro: 'The routes are looked up in a table built from configuration.', sections: [] },
 };
 
 const noop = () => undefined;
@@ -273,18 +285,25 @@ const inspector = (over: { selectedNodeId?: string | null; selectedEdgeId?: stri
     }),
   );
 
-const canvas = (v: GraphView, focusedNodeId: string | null = null) =>
+const doc = (
+  v: GraphView,
+  over: { basket?: Basket; focused?: { kind: 'node' | 'edge'; id: string } | null; affected?: Set<string>; canOpenDeeper?: boolean } = {},
+) =>
   render(
-    h(GraphCanvas, {
+    h(SpecDocument, {
       view: v,
-      basket: focusedNodeId ? { nodeIds: new Set([focusedNodeId]), edgeIds: new Set<string>() } : emptyBasket,
-      focused: focusedNodeId ? { kind: 'node', id: focusedNodeId } : null,
-      onSelect: noop,
-      onMarquee: noop,
-      onClearFocus: noop,
+      basket: over.basket ?? emptyBasket,
+      focused: over.focused ?? null,
+      onFocus: noop,
+      onToggle: noop,
       onOpenNode: noop,
+      canOpenDeeper: over.canOpenDeeper ?? true,
+      ...(over.affected ? { affected: over.affected } : {}),
     }),
   );
+
+/** The basket checkbox labelled for `label`, or "" when there is none. */
+const checkboxOf = (html: string, label: string) => new RegExp(`<input[^>]*aria-label="Add ${label} to the context"[^>]*>`).exec(html)?.[0] ?? '';
 
 describe('screens render', () => {
   it('renders the repository picker as the first screen', () => {
@@ -303,11 +322,99 @@ describe('screens render', () => {
     );
   });
 
-  it('renders the graph canvas with a node and an edge', () => {
-    const html = canvas(view, 'srv');
-    expect(html).toContain('unverified relation'); // the legend explains the dashed edges
-    expect(html).toContain('Shift/Ctrl+click'); // and how to select several
-    expect(html.length).toBeGreaterThan(200);
+  it('renders a level as a document: title, intro and sections with mentions linked to node ids', () => {
+    const html = doc(view);
+    expect(html).toContain('L4 · Applications · component-graph');
+    expect(html).toContain('<h2 class="sz-doc-title">demo</h2>');
+    expect(html).toContain('The repository is one application, ');
+    // The intro's mentions are links carrying the node id and showing the title.
+    expect(html).toMatch(/<a href="#sz-sec-srv" class="sz-mention" data-node-id="srv"[^>]*>server<\/a>/);
+    expect(html).toMatch(/class="sz-mention sz-mention-boundary" data-node-id="db"[^>]*>Postgres<\/a>/);
+    expect(html).not.toContain('[['); // no raw mention syntax reaches the reader
+    // The section of srv: anchored, headed by the agent's heading, two paragraphs.
+    expect(html).toContain('id="sz-sec-srv"');
+    expect(html).toContain('data-node-id="srv"');
+    expect(html).toContain('The server');
+    expect((html.match(/class="sz-doc-p"/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    expect(html).toContain('<code>src</code>'); // where it lives
+    // A section whose node did not survive keeps its text, unlinked.
+    expect(html).toContain('Scheduler');
+    expect(html).toContain('not linked to the code');
+    expect(html).toContain('A scheduler the agent described');
+  });
+
+  it('offers the level below on a section whose node has detail, only when the server generates it', () => {
+    expect(doc(view)).toContain('Open level below: L3 · Subsystems of server');
+    expect(doc(view, { canOpenDeeper: false })).not.toContain('Open level below');
+  });
+
+  it('lists each section\'s relations from the edges, with the unverified mark and reason from the model', () => {
+    const html = doc(view);
+    expect(html).toContain('<h4>Relations</h4>');
+    expect(html).toContain('data-edge-id="srv-db"');
+    expect(html).toContain('sz-relation-unverified');
+    expect(html).toContain('→ reads');
+    expect(html).toContain('>unverified<');
+    expect(html).toContain('the connection string comes from the environment');
+    // The relation is selectable on its own.
+    expect(checkboxOf(html, 'the relation reads')).not.toBe('');
+  });
+
+  it('lists the nodes the text has no section for, so every node stays selectable', () => {
+    const html = doc(view);
+    expect(html).toContain('Also in this view');
+    const rest = html.slice(html.indexOf('Also in this view'));
+    expect(rest).toContain('data-node-id="db"');
+    expect(rest).toContain('>boundary<');
+    expect(checkboxOf(html, 'Postgres')).not.toBe('');
+    // A view without any text lists all of its parts, and says that the text is missing.
+    const bare = doc(l3View);
+    expect(bare).toContain('The agent gave no text for this level');
+    expect(bare).toContain('Parts of this view');
+    expect(bare).toContain('data-node-id="L3:L4:root/server/http"');
+    expect(bare).toContain('Open level below: L2 · Entities of http');
+  });
+
+  it('reflects the basket in the checkboxes and the focus in the section and mention marks', () => {
+    const html = doc(view, {
+      basket: { nodeIds: new Set(['srv']), edgeIds: new Set(['srv-db']) },
+      focused: { kind: 'node', id: 'db' },
+    });
+    expect(checkboxOf(html, 'server')).toContain('checked');
+    expect(checkboxOf(html, 'Postgres')).not.toContain('checked');
+    expect(checkboxOf(html, 'the relation reads')).toContain('checked');
+    expect(html).toContain('sz-section sz-section-selected');
+    expect(html).toContain('sz-mention-selected');
+    expect(html).toContain('sz-mention-focused');
+    expect(html).toContain('sz-relation-selected');
+    // Nothing in the basket: nothing checked.
+    expect(doc(view)).not.toContain('checked');
+  });
+
+  it('starts another level at its top: the scroll container of the document is reset', () => {
+    const container = { scrollTop: 744 };
+    const asked: string[] = [];
+    resetDocumentScroll({
+      closest: ((selector: string) => {
+        asked.push(selector);
+        return container;
+      }) as unknown as Element['closest'],
+    });
+    expect(asked).toEqual(['.sz-doc-scroll']);
+    expect(container.scrollTop).toBe(0);
+    // Outside a scroll container, or before the article is mounted, nothing happens.
+    expect(() => resetDocumentScroll(null)).not.toThrow();
+    expect(() => resetDocumentScroll({ closest: (() => null) as unknown as Element['closest'] })).not.toThrow();
+    // The document carries the article the reset starts from.
+    expect(doc(view)).toContain('<article class="sz-doc" data-level="L4">');
+  });
+
+  it('highlights the components an open change touches', () => {
+    const html = doc(view, { affected: new Set(['srv']) });
+    expect(html).toContain('sz-section-affected');
+    expect(html).toContain('sz-affected-mark');
+    expect(html).toContain('changed by the open change');
+    expect(doc(view)).not.toContain('sz-affected-mark');
   });
 });
 
@@ -347,11 +454,13 @@ describe('generation progress', () => {
 });
 
 describe('L2 view', () => {
-  it('explains a data-flow legend and calls a boundary node outside this area', () => {
-    const html = canvas(l2View);
-    expect(html).toContain('arrow = data passed, label = what is passed');
-    expect(html).toContain('boundary (outside this area)');
-    expect(html).not.toContain('outside the repository');
+  it('names the data a relation carries and marks a boundary node, without any text', () => {
+    const html = doc(l2View);
+    expect(html).toContain('L2 · Entities · data-flow');
+    expect(html).toContain('→ calls: two parsed numbers');
+    expect(html).toContain('← calls: two parsed numbers');
+    expect(html).toContain('sz-mention-boundary');
+    expect(html).not.toContain('sz-relation-unverified');
   });
 
   it('offers to go to the subsystem a linked boundary node belongs to', () => {
@@ -386,86 +495,89 @@ describe('L2 view', () => {
 });
 
 describe('L1 behaviour views', () => {
-  it('lays a state machine out with initial and final markers, transition labels and its own legend', () => {
-    const html = canvas(stateMachineView);
-    expect(html).toContain('sz-node-initial');
-    expect(html).toContain('sz-node-final');
-    expect(html).not.toContain('sz-node-decision');
-    expect(html).toContain(' initial state</span>');
-    expect(html).toContain(' final state</span>');
-    // React Flow renders the edge containers but not the edge paths and labels on the
-    // server (they need measured nodes), so the transition labels are asserted through
-    // the inspector below; here only that both transitions are part of the canvas.
-    expect((html.match(/react-flow__edge/g) ?? []).length).toBeGreaterThan(0);
-    expect(html).toContain('arrow = transition, label = event or condition');
-    expect(html).toContain('unverified transition');
-    expect(html).not.toContain('double-click: open');
+  it('renders a state machine as a transition table with initial and final states marked', () => {
+    const html = doc(stateMachineView);
+    expect(html).toContain('States and transitions');
+    expect(html).toContain('<table class="sz-transitions">');
+    expect(html).toContain('Event / condition');
+    expect((html.match(/<tr class="sz-transition/g) ?? []).length).toBe(2);
+    expect(html).toContain('request received');
+    expect(html).toContain('numbers valid');
+    expect(html).toContain('sz-role-initial');
+    expect(html).toContain('> (initial)<');
+    expect(html).toContain('> (final)<');
+    // The unverified transition is marked from the model, with its reason.
+    expect(html).toContain('sz-transition sz-relation-unverified');
+    expect(html).toContain('the guard was not read');
+    // The relation lists name a transition's event once.
+    expect(html).toContain('→ transition: numbers valid<');
+    expect(html).not.toContain('numbers valid: numbers valid');
+    // Rows are selectable as relations.
+    expect(checkboxOf(html, 'the transition numbers valid')).not.toBe('');
+    // L1 has nothing below it.
+    expect(html).not.toContain('Open level below');
   });
 
-  it('explains a flow with start, end and decision markers', () => {
+  it('renders a flow as steps from the start, with branch conditions after a decision', () => {
     const flow: GraphView = {
       ...stateMachineView,
       diagramKind: 'flow',
-      nodes: [l1Node('start', { role: 'start' }), l1Node('which', { role: 'decision' }), l1Node('end', { role: 'end' })],
-      edges: [l1Edge('start', 'which', 'next', {}), l1Edge('which', 'end', 'next', { label: 'valid' })],
+      nodes: [l1Node('end', { role: 'end' }), l1Node('which', { role: 'decision' }), l1Node('start', { role: 'start' })],
+      edges: [l1Edge('start', 'which', 'next', {}), l1Edge('which', 'end', 'next', { label: 'valid', status: 'unverified', reason: 'not followed' })],
     };
-    const html = canvas(flow);
-    expect(html).toContain('sz-node-initial');
-    expect(html).toContain('sz-node-decision');
-    expect(html).toContain('sz-node-final');
-    expect(html).toContain(' decision</span>');
-    expect(html).toContain('arrow = next step, label = branch condition');
-    expect(html).toContain('unverified step');
-  });
-
-  it('renders a sequence as participants, lifelines and messages in order, with the arrow kinds told apart', () => {
-    const html = render(
-      h(SequenceCanvas, {
-        view: sequenceView,
-        basket: { nodeIds: new Set([`L1:${l1Scope.id}/handler`]), edgeIds: new Set<string>() },
-        focused: { kind: 'edge', id: sequenceView.edges[1]!.id },
-        onSelect: noop,
-        onClearFocus: noop,
-      }),
-    );
-    expect(html).toContain('<svg');
-    expect((html.match(/sz-seq-participant/g) ?? []).length).toBe(3);
-    expect((html.match(/sz-seq-lifeline/g) ?? []).length).toBe(3);
-    expect(html).toContain('HTTP client');
-    expect(html).toContain('sz-seq-boundary');
-    expect(html).toContain('stroke-dasharray="6 4"'); // the boundary participant's dashed box
-    // Messages top to bottom in execution order.
-    const positions = ['1. GET /add', '2. add(a, b)', '3. sum', '4. response (unverified)'].map((label) => html.indexOf(label));
+    const html = doc(flow);
+    expect(html).toContain('<ol class="sz-steps">');
+    // In reading order from the start, whatever order the nodes were listed in.
+    const positions = ['sz-step sz-step-start', 'sz-step sz-step-decision', 'sz-step sz-step-end'].map((c) => html.indexOf(c));
     expect(positions.every((p) => p >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
-    expect(html).toContain('sz-seq-sync');
-    expect(html).toContain('sz-seq-async');
-    expect(html).toContain('sz-seq-return');
-    expect(html).toContain('sz-seq-unverified');
-    expect(html).toContain('url(#sz-seq-head-filled)'); // sync: filled head
-    expect(html).toContain('url(#sz-seq-head-open)'); // async and return: open head
-    expect(html).toContain('url(#sz-seq-head-open-warn)'); // the unverified return in the warn colour
-    expect(html).toContain('#b2893f');
-    // The branch/loop band and its label, once for the two consecutive messages.
-    expect((html.match(/sz-seq-group-label/g) ?? []).length).toBe(1);
-    expect(html).toContain('loop: for each pair');
-    // Basket and focus marks, and the legend.
-    expect(html).toContain('sz-seq-selected');
-    expect(html).toContain('sz-seq-focused');
-    expect(html).toContain('boundary participant (outside this entity)');
-    expect(html).toContain('async message (open head)');
-    expect(html).toContain('the response is built by the framework');
+    expect(html).toContain('>then<');
+    expect(html).toContain('>if valid<');
+    // A relation row names the branch once: the heading already carries the label.
+    expect(html).toContain('→ branch: valid<');
+    expect(html).not.toContain('branch: valid: valid');
+    expect(html).toContain('> (decision)<');
+    expect(html).toContain('not followed');
   });
 
-  it('renders a self-message and an empty sequence without browser APIs', () => {
+  it('renders a sequence as numbered messages in order, a group as one block, the style in words', () => {
+    const html = doc(sequenceView, {
+      basket: { nodeIds: new Set<string>(), edgeIds: new Set([sequenceView.edges[1]!.id]) },
+      focused: { kind: 'edge', id: sequenceView.edges[1]!.id },
+    });
+    expect(html).toContain('Messages in order');
+    expect(html).toContain('HTTP client');
+    expect(html).toContain('sz-mention-boundary'); // the caller lives outside this entity
+    // Execution order.
+    const positions = ['GET /add', 'add(a, b)', '>sum<', '>response<'].map((label) => html.indexOf(label));
+    expect(positions.every((p) => p >= 0)).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    for (const n of ['1.', '2.', '3.', '4.']) expect(html).toContain(`<span class="sz-message-no">${n}</span>`);
+    // The two consecutive messages of the loop sit in one labelled block.
+    expect((html.match(/sz-message-group-label/g) ?? []).length).toBe(1);
+    expect(html).toContain('loop: for each pair');
+    const group = html.slice(html.indexOf('sz-message-group-label'), html.indexOf('>response<'));
+    expect(group).toContain('add(a, b)');
+    expect(group).toContain('>sum<');
+    // Styles in words.
+    expect(html).toContain('(call)');
+    expect(html).toContain('(async message)');
+    expect(html).toContain('(returns)');
+    // Unverified with its reason; basket and focus marks.
+    expect(html).toContain('the response is built by the framework');
+    expect(html).toContain('sz-relation-selected');
+    expect(html).toContain('sz-relation-focused');
+  });
+
+  it('renders a self-message and an empty sequence', () => {
     const selfView: GraphView = {
       ...sequenceView,
       nodes: [sequenceView.nodes[1]!],
       edges: [l1Edge('handler', 'handler', 'calls', { label: 'retry', order: 1 })],
     };
-    expect(render(h(SequenceCanvas, { view: selfView, basket: emptyBasket, focused: null, onSelect: noop, onClearFocus: noop }))).toContain('1. retry');
+    expect(doc(selfView)).toContain('>retry<');
     const empty: GraphView = { ...sequenceView, nodes: [], edges: [] };
-    expect(render(h(SequenceCanvas, { view: empty, basket: emptyBasket, focused: null, onSelect: noop, onClearFocus: noop }))).toContain('<svg');
+    expect(doc(empty)).toContain('No messages survived validation');
   });
 
   it('shows the reason instead of a diagram when the behaviour is unsupported', () => {
@@ -482,6 +594,7 @@ describe('L1 behaviour views', () => {
     expect(html).toContain('the handler dispatches through a runtime table of routes');
     expect(html).toContain('>Regenerate<');
     expect(html).toContain('Back to L2 · http');
+    expect(html).toContain('The routes are looked up in a table built from configuration.'); // the agent's own words
     expect(html).not.toContain('<svg');
 
     const inspectorHtml = render(h(Inspector, { view: unsupportedView, focused: null, onOpenEvidence: noop, onOpenNode: noop, onSelectNode: noop }));

@@ -1,18 +1,20 @@
 /**
- * Explore, Zoom and Select (SPEC §6.1–6.3): the L4 graph of the repository, drill into
- * an application to get its L3, into a subsystem to get its L2 and into an entity to get
- * its L1 behaviour view — each generated at that moment, never before — and back out
+ * Explore, Zoom and Select (SPEC §6.1–6.3): the L4 specification of the repository,
+ * then, section by section, the L3 of an application, the L2 of a subsystem and the L1
+ * behaviour of an entity — each generated at that moment, never before — and back out
  * again through the breadcrumbs. While the agent works the user sees how long it has
- * been running and what it is reading, and can cancel. Clicking a node shows its
- * description and code links; a link opens the file with the evidence lines highlighted.
+ * been running and what it is reading, and can cancel.
  *
- * The canvas follows the view's `diagramKind`: a sequence gets the lifeline canvas, a
- * state machine or flow the graph canvas laid out top to bottom, and an `unsupported`
- * behaviour view a panel with the agent's reason instead of an invented diagram (R1/R5).
+ * Every level is a linked document (`SpecDocument`): the agent's text with its mentions
+ * as links into the nodes and edges, a section per node with its relations, and at L1 the
+ * steps, transitions or messages. Clicking a mention, a heading or a relation shows its
+ * description and code links; a code link opens the file with the evidence lines
+ * highlighted. An `unsupported` behaviour view shows the agent's reason instead of an
+ * invented behaviour (R1/R5).
  *
- * Selection is a basket that survives navigation between levels of one repository:
- * a plain click replaces this level's part of it, Shift/Ctrl/Cmd+click toggles, a
- * marquee adds. The ContextPanel turns the basket into the structured AI context.
+ * Selection is a basket that survives navigation between levels of one repository: a
+ * section's or relation's checkbox, or Shift/Ctrl/Cmd+click on a mention, puts an item in
+ * or out of it. The ContextPanel turns the basket into the structured AI context.
  *
  * Prompt → Change → Verify (SPEC §6.4, §6.5): an instruction over the basket starts a
  * change on the server; the ChangePanel follows it, shows the diff, the affected
@@ -30,7 +32,6 @@ import {
   nextLevel,
   scopeOwnerOf,
   viewKey,
-  viewKeyOfId,
   type Evidence,
   type ExpandDirection,
   type GraphView,
@@ -54,16 +55,17 @@ import {
   subscribeChangeProgress,
   subscribeProgress,
 } from './api';
+import { paragraphs, plainNarrative } from '../shared/narrative';
 import { Breadcrumbs } from './components/Breadcrumbs';
 import { ChangePanel } from './components/ChangePanel';
 import { FileViewer } from './components/FileViewer';
 import { GenerationProgress, type ProgressActivity } from './components/GenerationProgress';
 import { ContextPanel, ownerView } from './components/ContextPanel';
-import { GraphCanvas, type Basket, type SelectableRef } from './components/GraphCanvas';
 import { Inspector } from './components/Inspector';
 import { RepoPicker } from './components/RepoPicker';
-import { SequenceCanvas } from './components/SequenceCanvas';
 import { SnapshotBar } from './components/SnapshotBar';
+import { SpecDocument } from './components/SpecDocument';
+import type { Basket, SelectableRef } from './selection';
 
 const SNAPSHOT_POLL_MS = 5000;
 /** How often to look again for the job when the server says nothing is running yet. */
@@ -88,9 +90,7 @@ interface Loading {
 
 interface LoadOptions {
   refresh?: boolean;
-  /** Select this node once the view is shown (used when jumping to a subsystem's own view). */
-  selectNodeId?: string;
-  /** Only focus this item once the view is shown; the basket is left alone. */
+  /** Focus this item once the view is shown; the basket is left alone. */
   focus?: SelectableRef;
 }
 
@@ -106,13 +106,6 @@ const EMPTY_BASKET: Basket = { nodeIds: new Set(), edgeIds: new Set() };
 
 const hasItem = (view: GraphView, item: SelectableRef): boolean =>
   item.kind === 'node' ? findNode(view, item.id) !== undefined : view.edges.some((e) => e.id === item.id);
-
-/** The level an item was picked on, from its id; `view` answers for ids in no known form. */
-function levelOfItem(item: SelectableRef, view: GraphView | null): Level | null {
-  const parsed = viewKeyOfId(item.id)?.level;
-  if (parsed) return parsed;
-  return view && hasItem(view, item) ? view.scope.level : null;
-}
 
 export function App() {
   const [state, setState] = useState<RepoState | null>(null);
@@ -139,10 +132,6 @@ export function App() {
   /** Loaded views that describe code an applied change touched and were not regenerated yet (FR-11). */
   const [pendingUpdates, setPendingUpdates] = useState<ScopeRef[]>([]);
   const requestId = useRef(0);
-  const basketRef = useRef(basket);
-  basketRef.current = basket;
-  /** The basket before the last click, so a double-click (open) can undo the click that preceded it. */
-  const basketBeforeClick = useRef<Basket | null>(null);
   /** Cancel was pressed before the server had a job for the scope; apply it once it does. */
   const cancelWanted = useRef(false);
 
@@ -154,22 +143,11 @@ export function App() {
 
   /* Selection (SPEC §6.3). The basket keeps items of every level; only the focus is per view. */
 
-  /** A plain click: this level's part of the basket becomes the item, which is focused. */
-  const selectReplace = useCallback((item: SelectableRef, view: GraphView | null) => {
-    const level = view?.scope.level ?? levelOfItem(item, view);
-    basketBeforeClick.current = basketRef.current;
-    setBasket((prev) => {
-      const keep = (kind: SelectableRef['kind'], ids: ReadonlySet<string>) =>
-        new Set([...ids].filter((id) => levelOfItem({ kind, id }, view) !== level));
-      const nodeIds = keep('node', prev.nodeIds);
-      const edgeIds = keep('edge', prev.edgeIds);
-      (item.kind === 'node' ? nodeIds : edgeIds).add(item.id);
-      return { nodeIds, edgeIds };
-    });
-    setFocused(item);
-  }, []);
-
-  /** Shift/Ctrl/Cmd+click: in or out of the basket; the focus follows what is left. */
+  /**
+   * A checkbox or Shift/Ctrl/Cmd+click: in or out of the basket. An item put in is
+   * focused, so the Inspector shows what was just picked; the focus stays otherwise —
+   * reading on with the inspected item still in view.
+   */
   const selectToggle = (item: SelectableRef) => {
     const inBasket = (item.kind === 'node' ? basket.nodeIds : basket.edgeIds).has(item.id);
     const nodeIds = new Set(basket.nodeIds);
@@ -177,9 +155,8 @@ export function App() {
     const set = item.kind === 'node' ? nodeIds : edgeIds;
     if (inBasket) set.delete(item.id);
     else set.add(item.id);
-    basketBeforeClick.current = basket;
     setBasket({ nodeIds, edgeIds });
-    setFocused(inBasket ? (focused?.kind === item.kind && focused.id === item.id ? null : focused) : item);
+    if (!inBasket) setFocused(item);
   };
 
   const addNodes = useCallback((ids: string[]) => {
@@ -258,9 +235,7 @@ export function App() {
       setViews((prev) => new Map(prev).set(viewKey(next.view.scope.level, next.view.scope.id), next.view));
       // A regenerated view is current again: it leaves the list of schemas to update.
       if (options.refresh) setPendingUpdates((prev) => prev.filter((s) => !sameScope(s, next.view.scope)));
-      if (options.selectNodeId && findNode(next.view, options.selectNodeId)) {
-        selectReplace({ kind: 'node', id: options.selectNodeId }, next.view);
-      } else if (options.focus && hasItem(next.view, options.focus)) {
+      if (options.focus && hasItem(next.view, options.focus)) {
         setFocused(options.focus);
       } else {
         setFocused(null);
@@ -280,7 +255,7 @@ export function App() {
         setCancelling(false);
       }
     }
-  }, [selectReplace]);
+  }, []);
 
   // The first level is requested as soon as a repository is open.
   useEffect(() => {
@@ -533,19 +508,11 @@ export function App() {
       });
   };
 
-  /**
-   * Opens a node one level deeper. A double-click on the canvas arrives after its first
-   * click has already applied the plain-click rule; `undoClick` puts the basket back, so
-   * drilling down does not throw away what was selected on this level.
-   */
-  const openNode = (nodeId: string, options: { undoClick?: boolean } = {}) => {
+  /** Opens a node one level deeper; the basket is left as it is. */
+  const openNode = (nodeId: string) => {
     if (!response) return;
     const node = findNode(response.view, nodeId);
     if (!node?.childScope) return;
-    if (options.undoClick && basketBeforeClick.current) {
-      setBasket(basketBeforeClick.current);
-      basketBeforeClick.current = null;
-    }
     void load(node.childScope.level, node.childScope.id, node.childScope.label);
   };
 
@@ -563,7 +530,7 @@ export function App() {
    * A boundary node named the subsystem it belongs to: a node of the parent view (an
    * L3 node for an L2 view). Open that subsystem's own next level when it can be opened
    * — from cache when there is one, generated otherwise, which is the user's explicit
-   * choice here — else show the parent view with the node selected.
+   * choice here — else show the parent view with the node focused.
    */
   const goToSubsystem = (subsystemId: string) => {
     const ownerLevel = levelOfNodeId(subsystemId);
@@ -576,7 +543,7 @@ export function App() {
       return;
     }
     const label = target?.title ?? parentView?.scope.label ?? ownerScopeId;
-    void load(ownerLevel, ownerScopeId, label, { selectNodeId: subsystemId });
+    void load(ownerLevel, ownerScopeId, label, { focus: { kind: 'node', id: subsystemId } });
   };
 
   if (!state?.repoPath) {
@@ -595,6 +562,8 @@ export function App() {
         : changeBusy
           ? 'Starting…'
           : null;
+  // An open change's components are marked in the text, next to the list in the ChangePanel.
+  const affectedIds = new Set(isOpenChange(change) ? (change?.affected ?? []).map((a) => a.nodeId) : []);
 
   return (
     <div className="sz-app">
@@ -678,24 +647,19 @@ export function App() {
                   if (parentEntry) void load(parentEntry.scope.level, parentEntry.scope.id, parentEntry.scope.label);
                 }}
               />
-            ) : response.view.diagramKind === 'sequence' ? (
-              <SequenceCanvas
-                view={response.view}
-                basket={basket}
-                focused={focused}
-                onSelect={(item, { toggle }) => (toggle ? selectToggle(item) : selectReplace(item, response.view))}
-                onClearFocus={() => setFocused(null)}
-              />
             ) : (
-              <GraphCanvas
-                view={response.view}
-                basket={basket}
-                focused={focused}
-                onSelect={(item, { toggle }) => (toggle ? selectToggle(item) : selectReplace(item, response.view))}
-                onMarquee={addNodes}
-                onClearFocus={() => setFocused(null)}
-                onOpenNode={(id) => openNode(id, { undoClick: true })}
-              />
+              <div className="sz-doc-scroll">
+                <SpecDocument
+                  view={response.view}
+                  basket={basket}
+                  focused={focused}
+                  onFocus={setFocused}
+                  onToggle={selectToggle}
+                  onOpenNode={openNode}
+                  canOpenDeeper={deeperSupported}
+                  affected={affectedIds}
+                />
+              </div>
             )}
             <div className="sz-side">
               <Inspector
@@ -704,7 +668,7 @@ export function App() {
                 focused={focused}
                 onOpenEvidence={setViewing}
                 onOpenNode={openNode}
-                onSelectNode={(id) => selectReplace({ kind: 'node', id }, response.view)}
+                onSelectNode={(id) => setFocused({ kind: 'node', id })}
                 onGoToSubsystem={goToSubsystem}
               />
               {change ? (
@@ -767,7 +731,8 @@ export function App() {
 
 /**
  * The agent said no behaviour view is possible for this entity (R1/R5). Shown in place
- * of a canvas: the reason, Regenerate for a second opinion, and the way back up.
+ * of the document: the reason, the agent's own words about it, Regenerate for a second
+ * opinion, and the way back up.
  */
 export function UnsupportedBehavior({
   view,
@@ -783,12 +748,15 @@ export function UnsupportedBehavior({
   onBack: () => void;
 }) {
   return (
-    <div className="sz-canvas sz-unsupported">
+    <div className="sz-doc-scroll sz-unsupported">
       <div className="sz-unsupported-card">
         <h2>Behaviour view not available for {view.scope.label}</h2>
         <p className="sz-unsupported-reason">{view.behavior.reason}</p>
+        {paragraphs(plainNarrative(view.narrative.intro, () => undefined)).map((p, i) => (
+          <p key={i}>{p}</p>
+        ))}
         <p className="sz-muted">
-          The agent does not invent a state machine, a sequence or a flow when the code does not show one: the
+          The agent does not invent states, messages or steps when the code does not show them: the
           behaviour may fit none of them, or may be decided at runtime.
         </p>
         <div className="sz-unsupported-actions">

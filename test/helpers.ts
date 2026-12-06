@@ -4,8 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AgentBehavior, AgentGraph } from '../src/shared/agent-schema';
-import type { BehaviorInfo } from '../src/shared/graph';
+import type { AgentBehavior, AgentGraph, AgentNarrative } from '../src/shared/agent-schema';
+import type { BehaviorInfo, ViewNarrative } from '../src/shared/graph';
 import { FileCache } from '../src/server/cache/file-cache';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -128,6 +128,29 @@ export interface EdgeSpec {
 /** What every L4–L2 view and every supported L1 view carries. */
 export const SUPPORTED: BehaviorInfo = { supported: true, reason: '' };
 
+/** A reply or view without any specification text. */
+export const EMPTY_NARRATIVE: ViewNarrative = { intro: '', sections: [] };
+
+/**
+ * The text a reply carries by default: an intro mentioning every node as `[[slug]]`, and
+ * a section per non-boundary node that mentions the nodes it has an edge to.
+ */
+export function defaultNarrative(nodes: NodeSpec[], edges: EdgeSpec[] = []): AgentNarrative {
+  return {
+    intro: nodes.length > 0 ? `This area consists of ${nodes.map((n) => `[[${n.slug}]]`).join(', ')}.` : '',
+    sections: nodes
+      .filter((n) => !n.boundary)
+      .map((n) => {
+        const linked = edges.filter((e) => e.from === n.slug).map((e) => `[[${e.to}]]`);
+        return {
+          slug: n.slug,
+          heading: n.title ?? n.slug,
+          body: `${n.slug} body.${linked.length > 0 ? ` It talks to ${linked.join(' and ')}.` : ''}`,
+        };
+      }),
+  };
+}
+
 /** Builds an agent reply without repeating every required field in each test. */
 export function agentGraph(nodes: NodeSpec[], edges: EdgeSpec[] = [], extra?: Partial<AgentGraph>): AgentGraph {
   return {
@@ -165,6 +188,7 @@ export function agentGraph(nodes: NodeSpec[], edges: EdgeSpec[] = [], extra?: Pa
       group: e.group ?? '',
     })),
     behavior: { supported: true, reason: '' },
+    narrative: defaultNarrative(nodes, edges),
     ...extra,
   };
 }

@@ -17,11 +17,18 @@
  * gap-free, and a reply whose `behavior.supported` disagrees with its content is
  * reported. An unsupported reply stays unsupported: the server never fills a diagram
  * in for it (R1/R5).
+ *
+ * The specification text (`narrative`) is checked against what survived: a `[[slug]]`
+ * mention of a kept node becomes `[[<final node id>]]`; a mention of a dropped or unknown
+ * node becomes plain text (its title, or the slug) and a note; a section whose node was
+ * dropped keeps its text without an anchor, with a note. The text never causes a reply
+ * to be rejected, and like the evidence it is re-checked on every read.
  */
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { staysInsideRepo } from '../indexer/files';
 import type { AgentEvidence, AgentGraph } from '../../shared/agent-schema';
+import { rewriteMentions } from '../../shared/narrative';
 import type { ValidationIssue } from '../../shared/api';
 import {
   childScopeOf,
@@ -36,9 +43,11 @@ import {
   type GraphNode,
   type GraphView,
   type MessageStyle,
+  type NarrativeSection,
   type NodeRole,
   type ScopeRef,
   type Snapshot,
+  type ViewNarrative,
 } from '../../shared/graph';
 
 export interface ValidateOptions {
@@ -186,7 +195,7 @@ function subsystemLink(
 
 /**
  * The roles the reply's diagram kind allows. A role is meaningful only inside a behaviour
- * diagram; anywhere else it is cleared and reported, because the UI would draw it.
+ * diagram; anywhere else it is cleared and reported, because the UI would show it.
  */
 function allowedRoles(diagramKind: string): readonly NodeRole[] {
   if (!isBehaviorKind(diagramKind) || diagramKind === 'unsupported') return [];
@@ -237,7 +246,7 @@ function sequenceOrders(edges: ReadonlyArray<AgentGraph['edges'][number]>): { as
 
 /**
  * Whether the reply describes a behaviour at all. `supported=false` wins over any
- * content: nodes sent along with it are dropped and reported, never drawn. A reply that
+ * content: nodes sent along with it are dropped and reported, never shown. A reply that
  * says `unsupported` as its diagram kind while claiming support is treated as
  * unsupported too — the safe direction, since no diagram is invented either way.
  *
@@ -268,7 +277,7 @@ function behaviorOutcome(raw: AgentGraph, scope: ScopeRef, issues: ValidationIss
       kind: 'behavior-inconsistent',
       message:
         `The agent reported that no behaviour view is possible, yet sent ${raw.nodes.length} node(s) and ` +
-        `${raw.edges.length} edge(s); they were dropped rather than drawn.`,
+        `${raw.edges.length} edge(s); they were dropped rather than shown.`,
     });
   }
   let reason = raw.behavior.reason.trim();
@@ -290,8 +299,11 @@ export function validateView({ repoPath, scope, snapshot, raw, subsystemIds = []
 
   const behavior = behaviorOutcome(raw, scope, issues);
   if (!behavior.supported) {
+    // Nothing is kept, so every mention reads as plain text and no section is anchored;
+    // the intro usually carries the "why not" in prose, next to the reason.
+    const narrative = validateNarrative(raw, scope, new Map(), [], notes, { reportGaps: false });
     return {
-      view: { scope, diagramKind: 'unsupported', nodes: [], edges: [], notes, snapshot, behavior },
+      view: { scope, diagramKind: 'unsupported', nodes: [], edges: [], notes, snapshot, behavior, narrative },
       issues,
     };
   }
@@ -303,7 +315,7 @@ export function validateView({ repoPath, scope, snapshot, raw, subsystemIds = []
       kind: 'behavior-inconsistent',
       message:
         `The agent answered with diagramKind "${raw.diagramKind || '(empty)'}" for a behaviour view instead of one of ` +
-        'state-machine, sequence or flow; it is shown as a plain graph.',
+        'state-machine, sequence or flow; it is shown as a plain list of parts and relations.',
     });
   }
 
@@ -485,6 +497,8 @@ export function validateView({ repoPath, scope, snapshot, raw, subsystemIds = []
     });
   }
 
+  const narrative = validateNarrative(raw, scope, idBySlug, nodes, notes, { reportGaps: true });
+
   return {
     view: {
       scope,
@@ -495,9 +509,122 @@ export function validateView({ repoPath, scope, snapshot, raw, subsystemIds = []
       notes,
       snapshot,
       behavior,
+      narrative,
     },
     issues,
   };
+}
+
+/**
+ * The view's text, with every mention pointing at a node that survived validation.
+ *
+ * `idBySlug` maps the reply's slugs to their final (de-collided) ids, `nodes` are the
+ * kept nodes. What cannot be linked any more is kept as plain text and explained in
+ * `notes` — once per distinct case, so a node mentioned ten times gives one note. Never
+ * throws and never rejects: the worst outcome is a text without links.
+ */
+function validateNarrative(
+  raw: AgentGraph,
+  scope: ScopeRef,
+  idBySlug: ReadonlyMap<string, string>,
+  nodes: readonly GraphNode[],
+  notes: string[],
+  { reportGaps }: { reportGaps: boolean },
+): ViewNarrative {
+  const keptById = new Map(nodes.map((n) => [n.id, n]));
+  const titleOfSlug = new Map<string, string>();
+  for (const n of raw.nodes) if (!titleOfSlug.has(n.slug)) titleOfSlug.set(n.slug, n.title);
+  // The agent is asked for exact slugs; a mention that differs only in spelling ("HTTP API"
+  // for "http-api") is still recognised through the id it would sanitise to.
+  const slugBySafeId = new Map<string, string>();
+  for (const n of raw.nodes) {
+    const safe = nodeId(scope, n.slug);
+    if (!slugBySafeId.has(safe)) slugBySafeId.set(safe, n.slug);
+  }
+  const slugOf = (target: string): string | undefined =>
+    titleOfSlug.has(target) ? target : slugBySafeId.get(nodeId(scope, target));
+
+  const reported = new Set<string>();
+  const note = (key: string, text: string) => {
+    if (reported.has(key)) return;
+    reported.add(key);
+    notes.push(text);
+  };
+
+  /** A mention as stored: `[[final id]]` for a kept node, plain words otherwise. */
+  const mention = (target: string): string => {
+    const slug = slugOf(target);
+    const id = slug !== undefined ? idBySlug.get(slug) : undefined;
+    if (id && keptById.has(id)) return `[[${id}]]`;
+    if (slug !== undefined) {
+      const title = titleOfSlug.get(slug) || slug;
+      note(
+        `dropped:${slug}`,
+        `The text mentions "${title}", which did not survive validation; the mention is shown as plain text.`,
+      );
+      return title;
+    }
+    note(
+      `unknown:${target}`,
+      `The text mentions "${target}", which is not a node of this view; the mention is shown as plain text.`,
+    );
+    return target;
+  };
+  /** Headings stay plain: a link inside a heading would compete with the section's own anchor. */
+  const plain = (text: string) =>
+    rewriteMentions(text, (target) => {
+      const slug = slugOf(target);
+      const id = slug !== undefined ? idBySlug.get(slug) : undefined;
+      const node = id ? keptById.get(id) : undefined;
+      return node?.title ?? (slug !== undefined ? titleOfSlug.get(slug) || slug : target);
+    });
+
+  const intro = rewriteMentions(raw.narrative.intro.trim(), mention);
+  const sections: NarrativeSection[] = [];
+  const anchored = new Set<string>();
+  for (const section of raw.narrative.sections) {
+    const body = rewriteMentions(section.body.trim(), mention);
+    const given = section.slug.trim();
+    const slug = given ? slugOf(given) : undefined;
+    const id = slug !== undefined ? idBySlug.get(slug) : undefined;
+    const node = id ? keptById.get(id) : undefined;
+    const heading = plain(section.heading.trim()) || node?.title || (slug !== undefined ? titleOfSlug.get(slug) : '') || given;
+    if (!body && !heading) continue;
+    let nodeIdValue: string | null = null;
+    if (node && !anchored.has(node.id)) {
+      nodeIdValue = node.id;
+      anchored.add(node.id);
+    } else if (node) {
+      note(
+        `duplicate:${node.id}:${heading}`,
+        `The text has a second section about "${node.title}" ("${heading}"); it is kept without a link to the node.`,
+      );
+    } else if (slug !== undefined) {
+      note(
+        `section-dropped:${slug}`,
+        `The section "${heading}" describes "${titleOfSlug.get(slug) || slug}", which did not survive validation; ` +
+          'its text is kept without a link to the node.',
+      );
+    } else if (given) {
+      note(
+        `section-unknown:${given}`,
+        `The section "${heading}" names "${given}", which is not a node of this view; its text is kept without a link.`,
+      );
+    }
+    sections.push({ nodeId: nodeIdValue, heading, body });
+  }
+
+  if (reportGaps && nodes.length > 0) {
+    if (!intro && sections.length === 0) {
+      notes.push('The agent gave no specification text for this level; only its parts and relations are listed.');
+    } else {
+      const missing = nodes.filter((n) => !n.boundary && !anchored.has(n.id)).map((n) => `"${n.title}"`);
+      if (missing.length > 0) {
+        notes.push(`The text has no section for ${missing.join(', ')}; ${missing.length === 1 ? 'it is' : 'they are'} listed after the text.`);
+      }
+    }
+  }
+  return { intro, sections };
 }
 
 /** The part of an edge id that tells two transitions on different events apart. */
@@ -512,7 +639,7 @@ function labelKey(label: string): string {
 
 /**
  * The style of a sequence message, kept only inside a sequence and only when it is one
- * of the known values; anything else would be drawn as something it is not.
+ * of the known values; anything else would be shown as something it is not.
  */
 function messageStyle(
   edge: AgentGraph['edges'][number],

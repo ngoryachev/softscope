@@ -17,8 +17,12 @@ import type { Level } from '../../shared/graph';
  * the agent's raw reply, every field the contract gained (`role`, `order`, `style`,
  * `group`, `behavior`) has a zod default, and validation runs on every read — so an entry
  * written before them parses and validates exactly as it did.
+ *
+ * 3: replies carry the specification text of the level (`narrative`). A v2 entry has none;
+ * it would parse (the field defaults to an empty text) but show a level without its text
+ * as current, so v2 entries are never read.
  */
-export const CACHE_VERSION = 2;
+export const CACHE_VERSION = 3;
 
 export interface CacheKey {
   repoPath: string;
