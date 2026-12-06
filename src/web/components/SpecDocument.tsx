@@ -19,7 +19,7 @@
  * Plain markup, no layout engine and no browser APIs at render time: the document
  * renders on the server as well as in the browser.
  */
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   findNode,
   levelTitle,
@@ -99,7 +99,10 @@ function Relations({ ctx, node }: { ctx: DocContext; node: GraphNode }) {
           const item: SelectableRef = { kind: 'edge', id: edge.id };
           const outgoing = edge.from === node.id;
           const other = findNode(ctx.view, outgoing ? edge.to : edge.from);
-          const what = [edgeHeading(ctx.view, edge), edge.order === undefined ? edge.label : ''].filter(Boolean).join(': ');
+          // The heading of a message, a transition or a flow branch already carries the label.
+          const labelled =
+            edge.order !== undefined || ctx.view.diagramKind === 'state-machine' || ctx.view.diagramKind === 'flow';
+          const what = [edgeHeading(ctx.view, edge), labelled ? '' : edge.label].filter(Boolean).join(': ');
           return (
             <li
               key={edge.id}
@@ -197,6 +200,12 @@ function NodeSection({
   );
 }
 
+/** Scrolls the document's scroll container (`.sz-doc-scroll`) back to the top. */
+export function resetDocumentScroll(article: Pick<Element, 'closest'> | null): void {
+  const container = article?.closest('.sz-doc-scroll');
+  if (container) container.scrollTop = 0;
+}
+
 export function SpecDocument({
   view,
   basket,
@@ -212,6 +221,15 @@ export function SpecDocument({
   const rest = view.nodes.filter((n) => !anchored.has(n.id));
   const isBehavior = view.scope.level === 'L1';
 
+  // Another level or scope starts at its top, where the intro continues the parent text.
+  // Declared before the focus effect: when the new view comes with a focused node, the
+  // reset runs first and the scroll to that node's section wins.
+  const articleRef = useRef<HTMLElement>(null);
+  const scopeKey = `${view.scope.level}:${view.scope.id}`;
+  useEffect(() => {
+    resetDocumentScroll(articleRef.current);
+  }, [scopeKey]);
+
   // Following a link — a mention, an Inspector chip — brings the node's section into view.
   const focusedNodeId = focused?.kind === 'node' ? focused.id : null;
   useEffect(() => {
@@ -220,7 +238,7 @@ export function SpecDocument({
   }, [focusedNodeId]);
 
   return (
-    <article className="sz-doc" data-level={view.scope.level}>
+    <article ref={articleRef} className="sz-doc" data-level={view.scope.level}>
       <header className="sz-doc-head">
         <p className="sz-doc-level">
           {view.scope.level} · {levelTitle(view.scope.level)} · {view.diagramKind}

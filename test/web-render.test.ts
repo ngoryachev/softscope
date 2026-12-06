@@ -16,7 +16,7 @@ import { GenerationProgress, formatElapsed } from '../src/web/components/Generat
 import { Inspector } from '../src/web/components/Inspector';
 import { RepoPicker } from '../src/web/components/RepoPicker';
 import { SnapshotBar } from '../src/web/components/SnapshotBar';
-import { SpecDocument } from '../src/web/components/SpecDocument';
+import { resetDocumentScroll, SpecDocument } from '../src/web/components/SpecDocument';
 import type { Basket } from '../src/web/selection';
 import type { ChangeStatus, RepoState } from '../src/shared/api';
 import type { GraphEdge, GraphNode, GraphView, Snapshot } from '../src/shared/graph';
@@ -391,6 +391,24 @@ describe('screens render', () => {
     expect(doc(view)).not.toContain('checked');
   });
 
+  it('starts another level at its top: the scroll container of the document is reset', () => {
+    const container = { scrollTop: 744 };
+    const asked: string[] = [];
+    resetDocumentScroll({
+      closest: ((selector: string) => {
+        asked.push(selector);
+        return container;
+      }) as unknown as Element['closest'],
+    });
+    expect(asked).toEqual(['.sz-doc-scroll']);
+    expect(container.scrollTop).toBe(0);
+    // Outside a scroll container, or before the article is mounted, nothing happens.
+    expect(() => resetDocumentScroll(null)).not.toThrow();
+    expect(() => resetDocumentScroll({ closest: (() => null) as unknown as Element['closest'] })).not.toThrow();
+    // The document carries the article the reset starts from.
+    expect(doc(view)).toContain('<article class="sz-doc" data-level="L4">');
+  });
+
   it('highlights the components an open change touches', () => {
     const html = doc(view, { affected: new Set(['srv']) });
     expect(html).toContain('sz-section-affected');
@@ -491,6 +509,9 @@ describe('L1 behaviour views', () => {
     // The unverified transition is marked from the model, with its reason.
     expect(html).toContain('sz-transition sz-relation-unverified');
     expect(html).toContain('the guard was not read');
+    // The relation lists name a transition's event once.
+    expect(html).toContain('→ transition: numbers valid<');
+    expect(html).not.toContain('numbers valid: numbers valid');
     // Rows are selectable as relations.
     expect(checkboxOf(html, 'the transition numbers valid')).not.toBe('');
     // L1 has nothing below it.
@@ -512,6 +533,9 @@ describe('L1 behaviour views', () => {
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
     expect(html).toContain('>then<');
     expect(html).toContain('>if valid<');
+    // A relation row names the branch once: the heading already carries the label.
+    expect(html).toContain('→ branch: valid<');
+    expect(html).not.toContain('branch: valid: valid');
     expect(html).toContain('> (decision)<');
     expect(html).toContain('not followed');
   });
